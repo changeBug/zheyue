@@ -43,7 +43,9 @@ class Zheyue : Application() {
 class Store(val app: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val updates=KernelUpdates(scope,BuildConfig.MIHOMO)
-    internal val appUpdates=AppUpdates(app,scope)
+    internal val appUpdates=AppUpdates(app,scope,route={
+        if (session.value.phase==Phase.Running) checkNotNull(live?.updateClient) else null
+    })
     private val storage = Storage(app)
     val vault = MutableStateFlow(Vault())
     val prefs = MutableStateFlow(storage.settings())

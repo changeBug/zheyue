@@ -19,7 +19,8 @@ internal data class UpdatePrompt(val release:AppRelease, val manual:Boolean,
 internal class AppUpdates(private val context:Context, private val scope:CoroutineScope,
     private val installedCode:Int=BuildConfig.VERSION_CODE,
     private val installedName:String=BuildConfig.VERSION_NAME,
-    private val latest:suspend ()->AppRelease=GitHubUpdates::latest) {
+    private val route:()->okhttp3.OkHttpClient?={ null },
+    private val latest:suspend ()->AppRelease={ GitHubUpdates.latest(route()) }) {
     private val directory=File(context.cacheDir,"apk-updates")
     private val current=MutableStateFlow<UpdatePrompt?>(null)
     val prompt=current.asStateFlow()
@@ -42,7 +43,12 @@ internal class AppUpdates(private val context:Context, private val scope:Corouti
     }
 
     /** 只在前台打开时查询。返回系统设置或安装界面时保留已有进度。 */
-    fun opened(remind:Boolean) {
+    fun opened(remind:Boolean,connectedNow:Boolean=false) {
+        // 直连请求可能尚在等待超时。已连接后立即走当前节点，避免继续复用直连请求。
+        if (connectedNow && current.value==null) {
+            automatic?.cancel()
+            request=null
+        }
         if (current.value!=null || automatic?.isActive==true) return
         checking.value=true
         automatic=scope.launch(Dispatchers.Main.immediate) {
@@ -64,7 +70,7 @@ internal class AppUpdates(private val context:Context, private val scope:Corouti
     }
 
     /** 只接受当前弹窗的操作。取消后晚到的回调不能重新打开旧弹窗。 */
-    fun download() {
+    fun download(requireVpn:Boolean=false) {
         val offer=current.value ?: return
         if (offer.stage !in listOf(UpdateStage.Offer,UpdateStage.Failed)) return
         val active=offer.copy(stage=UpdateStage.Downloading,bytes=0)
@@ -78,7 +84,9 @@ internal class AppUpdates(private val context:Context, private val scope:Corouti
                 val file=File.createTempFile("zheyue-", ".apk",directory)
                 temp=file
                 val job=coroutineContext.job
-                GitHubUpdates.download(active.release,file) { bytes ->
+                val client=route()
+                if (requireVpn) checkNotNull(client)
+                GitHubUpdates.download(active.release,file,client) { bytes ->
                     current.update { state ->
                         if (job.isActive && state?.stage==UpdateStage.Downloading) state.copy(bytes=bytes) else state
                     }

@@ -85,6 +85,14 @@ class Core(private val context: Context, private val dir: File, private val diag
     private val failed = AtomicBoolean()
     private var activeSettings: Prefs? = null
     private var hasTunnel = false
+    private val updateRoute=UpdateRoute()
+    internal val updateClient get()=updateRoute.client
+
+    /** 只给持续运行的 VPN 实例附加更新入口，订阅验证和测速实例不监听端口。 */
+    private fun runtimeConfig(profile:Profile,prefs:Prefs,tun:Boolean):JSONObject {
+        val config=coreConfig(profile,prefs,tun)
+        return if (tun) updateRoute.configure(config) else config
+    }
     @Volatile private var configError: String? = null
 
     /** 只从启动错误提取序号和类别。内部报错可能含地址、密码或整行配置，不能原样显示。 */
@@ -119,7 +127,7 @@ class Core(private val context: Context, private val dir: File, private val diag
     fun replace(profile: Profile, mode: Mode) {
         val settings = checkNotNull(activeSettings).copy(mode=mode)
         prepareGeo(profile)
-        val json = coreConfig(profile,settings,hasTunnel).toString().replace("\\/","/")
+        val json = runtimeConfig(profile,settings,hasTunnel).toString().replace("\\/","/")
         api.call("/configs?force=false","PUT",JSONObject().put("payload",json),timeout=12500)
         check(!failed.get() && alive())
         check(api.call("/proxies/GLOBAL").getString("now")==profile.selected)
@@ -134,7 +142,7 @@ class Core(private val context: Context, private val dir: File, private val diag
     /** 启动后同时验证 API 与 TUN，避免把仅有 VPN 图标误报为成功。 */
     suspend fun start(p: Profile, settings: Prefs, fd: Int = -1) {
         // Android JSONObject 将 / 写为 \/。内核使用 YAML 解析器，不接受该可选 JSON 转义。
-        val input = coreConfig(p,settings,fd >= 0).toString().replace("\\/","/").toByteArray()
+        val input = runtimeConfig(p,settings,fd >= 0).toString().replace("\\/","/").toByteArray()
         val bin = context.applicationInfo.nativeLibraryDir + "/libmihomo.so"
         if (!File(bin).canExecute()) throw InputError("找不到适用的内核，请安装 arm64 完整版")
         dir.mkdirs()
@@ -155,6 +163,7 @@ class Core(private val context: Context, private val dir: File, private val diag
                 runCatching {
                     ParcelFileDescriptor.AutoCloseInputStream(reader).bufferedReader().useLines { lines ->
                         lines.forEach { line ->
+                            if (fd>=0) updateRoute.observe(line)
                             diagnostic?.invoke(line)
                             if (!ready.get() && "parse config error" in line.lowercase()) configError=describeError(line,p)
                             if ("Tun adapter listening at" in line) ready.set(true)
@@ -213,6 +222,7 @@ class Core(private val context: Context, private val dir: File, private val diag
                 pid = -1
             }
         }
+        updateRoute.close()
         dir.deleteRecursively()
     }
 }

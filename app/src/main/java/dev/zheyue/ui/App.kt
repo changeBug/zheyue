@@ -48,6 +48,17 @@ enum class Page(val title: String, val icon: Mark) {
     val notice by store.notice.collectAsStateWithLifecycle()
     val loaded by store.loaded.collectAsStateWithLifecycle()
     val update by updates.available.collectAsStateWithLifecycle()
+    // 只观察连接状态的跳变，避免网速计时每秒触发检查。
+    LaunchedEffect(store) {
+        if (!BuildConfig.DEBUG) {
+            var wasRunning=store.session.value.phase==Phase.Running
+            store.session.collect { session ->
+                val running=session.phase==Phase.Running
+                if (running && !wasRunning) store.appUpdates.opened(store.prefs.value.appReminder,true)
+                wasRunning=running
+            }
+        }
+    }
     val appPrompt by store.appUpdates.prompt.collectAsStateWithLifecycle()
     val checkingApp by store.appUpdates.opening.collectAsStateWithLifecycle()
     val isDark = when (prefs.theme) {
@@ -87,7 +98,7 @@ enum class Page(val title: String, val icon: Mark) {
                 val prompt=appPrompt
                 val home=loaded && page==Page.Home && !routing
                 if (prompt!=null && (prompt.manual || home)) {
-                    AppUpdateNotice(store,prompt)
+                    AppUpdateNotice(store,prompt,connect=connect)
                 } else if (home && !checkingApp && prefs.kernelReminder) update?.let { release ->
                     KernelNotice(store,release,updates::dismiss)
                 }

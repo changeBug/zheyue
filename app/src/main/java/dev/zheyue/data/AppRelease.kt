@@ -74,9 +74,9 @@ internal object GitHubUpdates {
         .connectTimeout(8,TimeUnit.SECONDS).readTimeout(25,TimeUnit.SECONDS).build()
 
     /** 在 OkHttp 工作线程解析和写入，取消协程时立即关闭网络请求。 */
-    private suspend fun <T> request(url:String,seconds:Long,read:(ResponseBody)->T):T =
+    private suspend fun <T> request(route:OkHttpClient?,url:String,seconds:Long,read:(ResponseBody)->T):T =
         suspendCancellableCoroutine { continuation ->
-            val call=client.newCall(Request.Builder().url(url).header("Cache-Control","no-cache").header("User-Agent","Zheyue-Android").build())
+            val call=(route ?: client).newCall(Request.Builder().url(url).header("Cache-Control","no-cache").header("User-Agent","Zheyue-Android").build())
             call.timeout().timeout(seconds,TimeUnit.SECONDS)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object:Callback {
@@ -98,10 +98,10 @@ internal object GitHubUpdates {
         }
 
     /** 主入口只读取小型清单，原始文件不可用时再尝试仓库内容 API。 */
-    suspend fun latest():AppRelease {
+    suspend fun latest(route:OkHttpClient?=null):AppRelease {
         for (url in listOf(MANIFEST,CONTENTS)) {
             try {
-                return request(url,7) { body ->
+                return request(route,url,if (route==null) 7 else 14) { body ->
                     require(!body.source().request(65537))
                     val text=body.string()
                     if (url==MANIFEST) parseAppRelease(text)
@@ -117,8 +117,8 @@ internal object GitHubUpdates {
     }
 
     /** 每次尝试单独使用临时文件，失败或取消后绝不把半包交给安装器。 */
-    suspend fun download(release:AppRelease,temp:File,progress:(Long)->Unit) {
-        request(release.endpoint,600) { body ->
+    suspend fun download(release:AppRelease,temp:File,route:OkHttpClient?,progress:(Long)->Unit) {
+        request(route,release.endpoint,600) { body ->
             require(body.contentLength()==-1L || body.contentLength()==release.size)
             // 取消回调可能与网络响应同时抵达，禁止重新创建已被清理的临时文件。
             check(temp.exists())

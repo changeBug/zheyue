@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 import dev.zheyue.BuildConfig
 import dev.zheyue.Store
 import dev.zheyue.UpdateInstaller
+import dev.zheyue.data.Phase
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.zheyue.data.AppUpdates
 import dev.zheyue.data.UpdatePrompt
 import dev.zheyue.data.UpdateStage
@@ -24,12 +27,27 @@ import java.util.Locale
 private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_000_000.0)
 
 /** 复用内核提醒的面板和勾选样式，手动检查不会自动恢复已关闭的提醒。 */
-@Composable internal fun AppUpdateNotice(store:Store,prompt:UpdatePrompt,updates:AppUpdates=store.appUpdates) {
+@Composable internal fun AppUpdateNotice(store:Store,prompt:UpdatePrompt,updates:AppUpdates=store.appUpdates,connect:(()->Unit)?=null) {
     val context=LocalContext.current
     val release=prompt.release
     val stage=prompt.stage
     var mute by rememberSaveable(release.code) { mutableStateOf(false) }
     var warning by rememberSaveable(release.code) { mutableStateOf("") }
+    val session by store.session.collectAsState()
+    val vault by store.vault.collectAsState()
+    val connected=session.phase==Phase.Running
+    val useVpn=connect!=null && (connected || vault.current!=null)
+    var waiting by rememberSaveable(release.code) { mutableStateOf(false) }
+    // 只有用户点「连接并下载」才发起连接。失败、拒绝授权或超时时不直连下载。
+    LaunchedEffect(waiting) {
+        if (!waiting) return@LaunchedEffect
+        val active=withTimeoutOrNull(30000) {
+            store.session.first { it.phase==Phase.Running }
+        }
+        waiting=false
+        if (active!=null) updates.download(requireVpn=true)
+        else warning="VPN 未连接，请检查授权或切换节点后重试。"
+    }
     val running=stage==UpdateStage.Downloading || stage==UpdateStage.Verifying
     val ready=stage==UpdateStage.Ready
 
@@ -50,7 +68,7 @@ private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_0
     fun saveMute() {
         if (mute) store.preference { it.copy(appReminder=false) }
     }
-    val action=when(stage) {
+    val action=if (waiting) null else if (useVpn && !connected && !running && !ready) "连接并下载" else when(stage) {
         UpdateStage.Offer -> "立即下载"
         UpdateStage.Failed -> "重新下载"
         UpdateStage.Ready -> "安装更新"
@@ -61,11 +79,16 @@ private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_0
         updates.dismiss()
     },action,{
         saveMute()
-        if (!ready) updates.download()
+        warning=""
+        if (!ready && useVpn && !connected) {
+            waiting=true
+            if (session.phase==Phase.Idle) connect?.invoke()
+        } else if (!ready) updates.download(requireVpn=useVpn)
         else if (context.packageManager.canRequestPackageInstalls()) install()
         else runCatching { permission.launch(UpdateInstaller.permission(context)) }
             .onFailure { warning="请在系统设置中允许折跃安装应用，然后重试。" }
     },cancel=when {
+        waiting -> "取消等待"
         running -> "取消下载"
         ready -> "关闭"
         mute -> "关闭"
@@ -98,6 +121,12 @@ private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_0
             if (warning.isNotBlank()) Note(warning)
             Spacer(Modifier.height(12.dp))
         }
+        if (!ready && useVpn) Note(when {
+            waiting -> "正在连接 VPN，连接成功后自动下载…"
+            connected -> "更新文件通过当前 VPN 节点下载。"
+            else -> "将先开启 VPN，再通过所选节点下载。取消下载不会断开 VPN。"
+        })
+        if (!ready && warning.isNotBlank()) Note(warning)
         if (stage==UpdateStage.Failed) Note("下载或校验失败，未安装任何文件。请检查网络和剩余空间后重试。")
         Label("本次更新",16,bold=true)
         for (line in release.notes) {
