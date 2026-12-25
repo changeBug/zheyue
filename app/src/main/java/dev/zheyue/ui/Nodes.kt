@@ -38,24 +38,48 @@ import kotlinx.coroutines.*
     val tabs = if (hasSections) listOf("全部","分组","收藏") else listOf("全部","收藏")
     var filter by rememberSaveable(profile?.id,hasSections) { mutableStateOf("全部") }
     val tab = filter.takeIf { it in tabs } ?: "全部"
-    val testing by store.testing.collectAsStateWithLifecycle()
+    val progress by store.progress.collectAsStateWithLifecycle()
+    val testing=progress!=null
+    var ascending by rememberSaveable { mutableStateOf(true) }
     val delays by store.delays.collectAsStateWithLifecycle()
     val prefs by store.prefs.collectAsStateWithLifecycle()
     val grouped = profile?.usesPolicy(prefs)==true
     var showGroups by remember(profile?.id,profile?.updated) { mutableStateOf(false) }
     if (showGroups && profile!=null) PolicyDialog(store,profile) { showGroups=false }
-    val list = remember(profile?.nodes,profile?.favorites,query,tab) {
-        profile?.nodes.orEmpty().filter {
+    val ranking=progress?.ranking ?: delays
+    val list = remember(profile?.nodes,profile?.favorites,query,tab,ranking,ascending) {
+        if (tab=="分组") emptyList() else profile?.nodes.orEmpty().filter {
             (tab!="收藏" || it.name in profile!!.favorites) && it.matchesSearch(query.trim())
-        }
+        }.byLatency(ranking,ascending)
     }
     Column {
         Header("节点") {
-            Row(Modifier.height(48.dp).tap(if (testing) "停止测速" else "测速") { store.measure() }.padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                if (testing) CircularProgressIndicator(Modifier.size(20.dp),color=palette.blue,strokeWidth=2.dp)
-                else Glyph(Mark.Speed,palette.blue,24)
-                Spacer(Modifier.width(7.dp))
-                Label(if (testing) "停止" else "测速",17,palette.blue,true)
+            if (profile!=null) {
+                Row(Modifier.height(48.dp).semantics {
+                    stateDescription=if (ascending) "延迟从低到高" else "延迟从高到低"
+                }.tap("切换延迟排序") { ascending=!ascending }.padding(horizontal=8.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Label("延迟",15,palette.blue,true)
+                    Glyph(if (ascending) Mark.Up else Mark.Down,palette.blue,16)
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            val round=progress
+            Row(Modifier.height(48.dp).tap(if (testing) "停止测速" else "测速") { store.measure() }.padding(horizontal=5.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                if (round==null) {
+                    Glyph(Mark.Speed,palette.blue,24)
+                    Spacer(Modifier.width(7.dp))
+                    Label("测速",17,palette.blue,true)
+                } else {
+                    Label(if (round.retrying) round.label else round.count,15,palette.blue,true)
+                    Spacer(Modifier.width(6.dp))
+                    Box(contentAlignment=Alignment.Center) {
+                        CircularProgressIndicator(progress={ round.fraction },
+                            modifier=Modifier.size(21.dp),color=palette.blue,trackColor=palette.blue.copy(.16f),strokeWidth=2.dp)
+                        Box(Modifier.size(8.dp).background(palette.blue,RoundedCornerShape(2.dp)))
+                    }
+                }
             }
         }
         Field(query,if (tab=="分组") "搜索分组或节点" else "搜索节点",search=true) { query=it }
@@ -73,7 +97,7 @@ import kotlinx.coroutines.*
             Spacer(Modifier.height(14.dp))
         }
         if (tab=="分组" && profile!=null) {
-            GroupedNodes(store,profile,query,grouped,delays,testing) { showGroups=true }
+            GroupedNodes(store,profile,query,grouped,delays,testing,ranking,ascending) { showGroups=true }
         } else if (list.isEmpty()) {
             Empty(when {
                 profile == null -> "添加订阅后，节点将显示在这里"
@@ -83,7 +107,8 @@ import kotlinx.coroutines.*
         } else {
             Sheet {
                 LazyColumn(contentPadding=PaddingValues(vertical=3.dp)) {
-                    itemsIndexed(list,key={ _,node -> node.name }) { i,node ->
+                    // 把位置纳入键，避免重排后列表跟随旧首行滚走，导致最快节点在屏幕外。
+                    itemsIndexed(list,key={ index,node -> "$index:${node.name}" }) { i,node ->
                         if (i>0) Line(16)
                         NodeItem(node,profile!!.current.name==node.name && !grouped,node.name in profile.favorites,delays[node.name],testing,
                             { if (grouped) showGroups=true else store.choose(node.name,expected=profile.id) },
@@ -98,7 +123,7 @@ import kotlinx.coroutines.*
 
 /** 分组浏览与是否启用订阅路由相互独立。长列表由同一个 LazyColumn 处理，避免嵌套滚动。 */
 @Composable private fun GroupedNodes(store: Store, profile: Profile, query: String, grouped: Boolean,
-    delays: Map<String,Int>, testing: Boolean, policy: () -> Unit) {
+    delays: Map<String,Int>, testing: Boolean, ranking: Map<String,Int>, ascending: Boolean, policy: () -> Unit) {
     val sections = remember(profile.nodes,profile.policy.groups) { profile.sections() }
     val visible = remember(sections,query) { sections.searchSections(query) }
     var open by rememberSaveable(profile.id,profile.updated,query) {
@@ -108,6 +133,9 @@ import kotlinx.coroutines.*
     if (visible.isEmpty()) {
         Empty("没有匹配的分组或节点")
         return
+    }
+    val members=remember(visible,open,ranking,ascending) {
+        visible.firstOrNull { it.group?.name.orEmpty()==open }?.nodes.orEmpty().byLatency(ranking,ascending)
     }
     LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(bottom=8.dp)) {
         item("section-actions") {
@@ -134,7 +162,8 @@ import kotlinx.coroutines.*
                     else open=if (expanded) null else key
                 }
             }
-            if (expanded) itemsIndexed(section.nodes,key={ i,_ -> "member:$i:$key" }) { i,node ->
+            // 只给展开的分组排序，订阅策略中的成员顺序和默认选项保持不变。
+            if (expanded) itemsIndexed(members,key={ index,node -> "member:$index:${key.length}:$key:${node.name}" }) { i,node ->
                 val last=i==section.nodes.lastIndex
                 val shape=if (last) RoundedCornerShape(bottomStart=22.dp,bottomEnd=22.dp) else RectangleShape
                 Column(Modifier.fillMaxWidth().background(palette.card,shape)) {

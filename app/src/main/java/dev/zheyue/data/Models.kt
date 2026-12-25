@@ -71,7 +71,7 @@ data class Prefs(
     val reconnect: Boolean = true, val dns: String = "", val fakeIp: Boolean = true,
     val appRouting: AppRouting = AppRouting(), val protectIp: Boolean = false,
     val showIdle: Boolean = true, val plainNotification: Boolean = false,
-    val showControls: Boolean = true, val kernelReminder: Boolean = true,
+    val showControls: Boolean = true,
     val appReminder: Boolean = true
 ) {
     // 保护期间保留原偏好，关闭后恢复用户的模式和分应用例外。

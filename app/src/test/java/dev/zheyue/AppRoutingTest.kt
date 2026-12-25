@@ -65,35 +65,4 @@ class AppRoutingTest {
         assertNull(homeAppScope(both.copy(mode=AppMode.Bypass),null))
         assertTrue(homeAppScope(both,AppliedApps(AppMode.All,emptySet(),emptySet()))!!.pending)
     }
-
-    /** 版本比较按数字分段，等版、旧版和预发布绝不误报。 */
-    @Test fun stableKernel() {
-        assertTrue(newerKernel("1.20.0","1.19.99"))
-        assertTrue(newerKernel("1.19.100","1.19.99"))
-        assertTrue(newerKernel("2.0.0","1.99.99"))
-        for (v in listOf("1.19.9","1.19.35","1.19.36-alpha","x","999999999999.1.2"))
-            assertFalse(newerKernel(v,"1.19.35"))
-        val json="""{"tag_name":"v1.19.36","draft":false,"prerelease":false}"""
-        assertEquals("1.19.36",parseRelease(json).version)
-        assertThrows(IllegalArgumentException::class.java) { parseRelease(json.replace("false","true")) }
-        assertThrows(IllegalArgumentException::class.java) { parseRelease(json.replace("36","36-beta")) }
-    }
-
-    /** 只提取发布说明中的功能和修复，跳过下载区与作者列表。 */
-    @Test fun releaseSummary() {
-        val changes="""
-            ## What's Changed
-            * [abcd](https://example.invalid) feat: add Naive outbound support by @user
-            * feat: add Naive outbound support
-            * fix: keep the host parameter of trojan ws share links in converter (#41)
-            * chore: unrelated
-            * fix: https://example.invalid
-        """.trimIndent()
-        val notes=releaseHighlights(changes)
-        assertEquals(2,notes.size)
-        assertTrue(notes.first().contains("Naive"))
-        assertTrue(notes.last().contains("Host"))
-        assertTrue(releaseHighlights("## Assets").isEmpty())
-        assertTrue(notes.none { it.contains("http") || it.contains("@") })
-    }
 }

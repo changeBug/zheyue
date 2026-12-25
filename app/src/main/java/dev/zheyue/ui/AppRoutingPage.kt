@@ -63,11 +63,11 @@ private val draftSaver=Saver<AppRouting,String>(save={ it.encode() },restore={ A
             if (target.isEmpty()) {
                 RoutingHeader("分应用代理","保存",back,canSave) {
                     keyboard?.hide()
+                    val active=store.session.value
+                    val reconnect=active.phase==Phase.Running && active.appliedApps?.matches(draft)==false
                     store.preference { it.copy(appRouting=draft) }
                     close()
-                    val active=store.session.value
-                    val reconnect=active.appliedApps?.matches(draft)==false || active.phase==Phase.Starting
-                    store.message(if (reconnect) "已保存，重新连接 VPN 后生效" else "分应用设置已保存")
+                    store.message(if (reconnect) "名单已保存，正在重连 VPN" else "分应用设置已保存")
                 }
                 RoutingOptions(draft,selected.size,canSave,apps!=null,lockdown,
                     change={ draft=it },edit={ editor=it })
@@ -175,7 +175,7 @@ private val draftSaver=Saver<AppRouting,String>(save={ it.encode() },restore={ A
             }
         }
         Spacer(Modifier.height(5.dp))
-        Note("重新连接后生效。")
+        Note("保存后，已连接的 VPN 会在代理范围变化时自动重连。")
     }
 }
 

@@ -42,7 +42,6 @@ class Zheyue : Application() {
 /** 进程级状态。Activity 重建不应重启隧道，后台刷新与前台编辑共享一个写入锁。 */
 class Store(val app: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    internal val updates=KernelUpdates(scope,BuildConfig.MIHOMO)
     internal val appUpdates=AppUpdates(app,scope,route={
         if (session.value.phase==Phase.Running) checkNotNull(live?.updateClient) else null
     })
@@ -60,14 +59,17 @@ class Store(val app: Context) {
     val switching = MutableStateFlow(false)
     val refreshingPlan = MutableStateFlow<String?>(null)
     val planResult = MutableStateFlow<PlanResult?>(null)
-    val testing = MutableStateFlow(false)
+    internal val progress = MutableStateFlow<ProbeProgress?>(null)
+    internal val testing = progress.map { it!=null }.distinctUntilChanged()
+    internal val isTesting get() = progress.value!=null
     val loaded = MutableStateFlow(false)
     val mutation = Mutex()
     private var readFailed = false
     @Volatile var live: Core? = null
     internal var diagnostic: ((String) -> Unit)? = null
-    private var measure: Job? = null
+    @Volatile private var measure: Job? = null
     private var autoRound = 0
+    private var pendingFullProbe = false
     @Volatile private var backgroundProbe = false
 
     val ready = scope.async {
@@ -319,7 +321,8 @@ class Store(val app: Context) {
     }
 
     /** 切换配置时废弃旧测速结果。 */
-    private fun clearMeasurements() {
+    @Synchronized private fun clearMeasurements() {
+        pendingFullProbe=false
         measure?.cancel()
         autoRound=0
         probing.value = null
@@ -343,7 +346,7 @@ class Store(val app: Context) {
 
     /** 连接、切换节点、切换网络时仅检测当前线路一次，断开时随服务一起取消。 */
     internal suspend fun measureSelected(core: Core) {
-        if (!allowWidgetProbes || testing.value) return
+        if (!allowWidgetProbes || isTesting) return
         val status=(app as Zheyue).status
         if (PowerWidget.installedIds(app).isEmpty() && (!prefs.value.showControls || status.dismissed() || !status.enabled())) return
         val source = vault.value.current ?: return
@@ -352,11 +355,11 @@ class Store(val app: Context) {
         try {
             // 合并短时间内连续选择和网络变化，避免向已经切走的节点重复发请求。
             delay(450)
-            if (testing.value || probing.value !== probe || live !== core || vault.value.current?.selected != probe.name) return
+            if (isTesting || probing.value !== probe || live !== core || vault.value.current?.selected != probe.name) return
             val result = runCatching { core.api.delayMs(probe.name) }.getOrDefault(-1)
             currentCoroutineContext().ensureActive()
             val latest = vault.value.current
-            if (testing.value || probing.value !== probe || live !== core ||
+            if (isTesting || probing.value !== probe || live !== core ||
                 latest?.id != source.id || latest.updated != source.updated || latest.selected != probe.name) return
             delays.update { it + (probe.name to result) }
             cacheMeasurements(source,mapOf(probe.name to result))
@@ -405,54 +408,83 @@ class Store(val app: Context) {
                     ensureActive()
                     val current = vault.value.current
                     if (current?.id!=p.id || current.updated!=p.updated) break
-                    measured[name] = result
+                    // 同一节点首轮只出队一次。并发完成使用原子递增，补测覆盖旧值但不重复计数。
+                    val initial = measured.put(name,result)==null
                     delays.update { previous ->
                         val latest=vault.value.current
                         if (latest?.id==p.id && latest.updated==p.updated) previous + (name to result) else previous
                     }
+                    progress.update { it?.advance(initial) }
                 }
             }
         }
     }
 
-    /** 四路限并发。定时检测不打断用户测速，自动选择不依赖桌面组件是否存在。 */
-    @Synchronized fun measure(automatic: Boolean=false, first: Boolean=false) {
-        if (measure?.isActive == true) {
-            if (!automatic) measure?.cancel()
+    /** 等待读取完成后再启动整份订阅的测速，不主动连接 VPN，也不改变用户的自动选择开关。 */
+    internal fun measureOnEntry() = action {
+        measure(opening=true)
+    }
+
+    /** 前台和手动测速覆盖所有节点。重复进入复用进行中的全量任务，只有手动按钮可停止测速。 */
+    @Synchronized fun measure(automatic: Boolean=false, first: Boolean=false, opening: Boolean=false) {
+        val p=vault.value.current
+        val running=measure
+        if (running!=null) {
+            if (!automatic && !opening) {
+                pendingFullProbe=false
+                running.cancel()
+            } else if (opening && (running.isCancelled || backgroundProbe && progress.value?.total!=p?.nodes?.size)) {
+                // 大订阅的后台择优只测一部分。合并多次进入，先释放旧探测器，停止按钮同时取消排队任务。
+                pendingFullProbe=true
+                running.cancel()
+            }
             return
         }
-        val p = vault.value.current ?: return message("请先导入订阅")
-        if (testing.value || automatic && !p.usesAutomatic(prefs.value)) return
-        val targets = if (automatic) AutomaticChoice.batch(p,autoRound++) else p.nodes
+        if (p==null || p.nodes.isEmpty()) {
+            if (!opening && !automatic) message("请先导入订阅")
+            return
+        }
+        if (automatic && !p.usesAutomatic(prefs.value)) return
+        val targets=if (automatic) AutomaticChoice.batch(p,autoRound++) else p.nodes
         backgroundProbe=automatic
-        measure = action {
-            testing.value=true
-            probing.value=null
-            val measured = java.util.concurrent.ConcurrentHashMap<String,Int>()
-            try {
-                if (!automatic) delays.value=emptyMap()
-                Core(app,File(app.filesDir,"probe")).use { test ->
-                    test.start(p,prefs.value)
-                    probeBatch(test,p,targets,4,measured)
+        progress.value=ProbeProgress(targets.size,delays.value)
+        probing.value=null
+        val job=action {
+            val measured=java.util.concurrent.ConcurrentHashMap<String,Int>()
+            Core(app,File(app.filesDir,"probe")).use { test ->
+                test.start(p,prefs.value)
+                probeBatch(test,p,targets,4,measured)
+            }
+            val retry=AutomaticChoice.retries(targets,measured)
+            if (retry.isNotEmpty()) {
+                progress.update { it?.copy(retryTotal=retry.size) }
+                // 释放首轮连接池和 DNS 缓存再补测。独立探测器启动失败仍需保存已测出的有效结果。
+                delay(500)
+                val latest=vault.value.current
+                if (latest?.id!=p.id || latest.updated!=p.updated) return@action
+                try {
+                    Core(app,File(app.filesDir,"probe")).use { fresh ->
+                        fresh.start(AutomaticChoice.retryProfile(p,retry),prefs.value)
+                        probeBatch(fresh,p,retry,2,measured)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { currentCoroutineContext().ensureActive() }
+            }
+            finishMeasurement(p,measured,automatic || opening,first)
+        }
+        measure=job
+        // 任务可能在第一次调度前就被停止。完成回调覆盖该路径，并确保旧内核关闭后才能重新测速。
+        job.invokeOnCompletion {
+            synchronized(this) {
+                if (measure===job) {
+                    measure=null
+                    backgroundProbe=false
+                    progress.value=null
+                    if (pendingFullProbe) {
+                        pendingFullProbe=false
+                        measure(opening=true)
+                    }
                 }
-                val retry = AutomaticChoice.retries(targets,measured)
-                if (retry.isNotEmpty()) {
-                    // 释放首轮连接池和 DNS 缓存再补测。独立探测器启动失败仍需保存已测出的有效结果。
-                    delay(500)
-                    val latest=vault.value.current
-                    if (latest?.id!=p.id || latest.updated!=p.updated) return@action
-                    try {
-                        Core(app,File(app.filesDir,"probe")).use { fresh ->
-                            fresh.start(AutomaticChoice.retryProfile(p,retry),prefs.value)
-                            probeBatch(fresh,p,retry,2,measured)
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { currentCoroutineContext().ensureActive() }
-                }
-                finishMeasurement(p,measured,automatic,first)
-            } finally {
-                backgroundProbe=false
-                testing.value=false
             }
         }
     }

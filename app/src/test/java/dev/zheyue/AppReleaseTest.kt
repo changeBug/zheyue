@@ -12,6 +12,15 @@ class AppReleaseTest {
         "source":"release","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         "notes":["更新提示","下载进度"]}"""
 
+    /** 版本比较按数字分段，等版、旧版和预发布绝不误报。 */
+    @Test fun stableVersions() {
+        assertTrue(newerAppVersion("1.20.0","1.19.99"))
+        assertTrue(newerAppVersion("1.19.100","1.19.99"))
+        assertTrue(newerAppVersion("2.0.0","1.99.99"))
+        for (v in listOf("1.19.9","1.19.35","1.19.36-alpha","x","999999999999.1.2"))
+            assertFalse(newerAppVersion(v,"1.19.35"))
+    }
+
     /** 只接受比当前构建和显示版本都更新的稳定版。 */
     @Test fun stableOnly() {
         val release=parseAppRelease(raw)

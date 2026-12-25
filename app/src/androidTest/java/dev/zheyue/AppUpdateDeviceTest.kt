@@ -22,12 +22,12 @@ class AppUpdateDeviceTest {
         .also { check(it.packageName=="dev.zheyue.lab") }
     private val store=app.store
 
-    /** 在原应用主题里验证逐项说明、关闭及提醒偏好互不影响。 */
+    /** 在原应用主题里验证逐项说明、关闭及提醒偏好持久化。 */
     @Test fun notice() {
         val screen=foreground()
         val release=AppRelease("99.0.0",999,5000000,"a".repeat(64),listOf("应用更新测试","下载进度测试"),"release")
         val updates=AppUpdates(app,store.scope) { release }
-        store.preference { it.copy(appReminder=true,kernelReminder=true) }
+        store.preference { it.copy(appReminder=true) }
         ui.runOnUiThread {
             screen.setContent {
                 App(store,0) {}
@@ -42,13 +42,14 @@ class AppUpdateDeviceTest {
         ui.onNodeWithText("不再提醒").performClick()
         ui.onNodeWithText("关闭").performClick()
         assertFalse(Storage(app).settings().appReminder)
-        assertTrue(Storage(app).settings().kernelReminder)
         ui.runOnUiThread { updates.opened(false) }
         ui.waitUntil(8000) { !updates.opening.value }
         assertNull(updates.prompt.value)
         runBlocking { assertNull(updates.manual()) }
         ui.onNodeWithText("立即下载").assertIsDisplayed()
+        ui.onNodeWithText("不再提醒").assertDoesNotExist()
         ui.onNodeWithText("稍后提醒").performClick()
+        assertFalse(Storage(app).settings().appReminder)
         store.preference { it.copy(appReminder=true) }
     }
 

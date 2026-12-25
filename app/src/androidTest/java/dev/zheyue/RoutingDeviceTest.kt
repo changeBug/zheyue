@@ -11,13 +11,11 @@ import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zheyue.data.*
 import dev.zheyue.engine.applyAppRouting
-import dev.zheyue.ui.App
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -139,36 +137,6 @@ class RoutingDeviceTest {
         ui.onNodeWithText("1 个应用").assertDoesNotExist()
     }
 
-    /** 用模拟上游稳定版检查弹窗关闭、重复打开、手动检查失败和版本相等。 */
-    @Test fun upgradeDialog() {
-        val screen=foreground()
-        ui.waitUntil(10000) { store.loaded.value }
-        val version="99.0.1"
-        store.preference { it.copy(kernelReminder=true) }
-        val updates=KernelUpdates(store.scope,BuildConfig.MIHOMO) { KernelRelease(version,listOf("测试版本说明")) }
-        ui.runOnUiThread { screen.setContent { App(store,0,updates) { } } }
-        repeat(2) {
-            ui.runOnUiThread { updates.opened() }
-            ui.waitUntil(10000) { updates.available.value?.version==version }
-            ui.onNodeWithText("发现新版内核").assertIsDisplayed()
-            ui.onNodeWithText("v$version").assertIsDisplayed()
-            ui.onNodeWithText("测试版本说明").assertIsDisplayed()
-            if (it==1) press("不再弹出")
-            press("知道了")
-            assertNull(updates.available.value)
-        }
-        assertFalse(Storage(app).settings().kernelReminder)
-        ui.runOnUiThread { updates.opened() }
-        ui.waitUntil(10000) { updates.available.value!=null }
-        ui.onNodeWithText("发现新版内核").assertDoesNotExist()
-        ui.runOnUiThread { updates.dismiss() }
-        store.preference { it.copy(kernelReminder=true) }
-        runBlocking {
-            assertEquals("1.0.0",KernelUpdates(store.scope,"1.0.0") { KernelRelease("1.0.0") }.manual()?.version)
-            assertNull(KernelUpdates(store.scope,"1.0.0") { error("offline") }.manual())
-        }
-    }
-
     /** 手动指定检查阶段时，对两个独立 UID 执行相同的 HTTPS 请求；不主动打开或修改任何 VPN。 */
     @Test fun compareScope() = runBlocking(Dispatchers.IO) {
         val expected=InstrumentationRegistry.getArguments().getString("vpn") ?: return@runBlocking
@@ -202,13 +170,5 @@ class RoutingDeviceTest {
             assertEquals(200,selected)
             assertEquals(200,control)
         } finally { app.unregisterReceiver(receiver) }
-    }
-
-    /** 仅查询官方稳定版元数据，验证本机网络和重复检查路径。 */
-    @Test fun stableEndpoint() {
-        val latest=KernelReleases.latest()
-        assertEquals(latest,KernelReleases.latest())
-        println("Mihomo stable tag: "+latest.version)
-        android.util.Log.i("ZyReleaseCheck","version="+latest.version+" highlights="+latest.notes.size)
     }
 }

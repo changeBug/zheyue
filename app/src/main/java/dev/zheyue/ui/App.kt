@@ -42,12 +42,11 @@ enum class Page(val title: String, val icon: Mark) {
 
 /** 五栏导航用保存容器维持各页搜索与滚动状态，敏感字段只存在内存中。 */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun App(store: Store, importRequest: Int, updates: KernelUpdates=store.updates, connect: () -> Unit) {
+@Composable internal fun App(store: Store, importRequest: Int, connect: () -> Unit) {
     val prefs by store.prefs.collectAsStateWithLifecycle()
     val vault by store.vault.collectAsStateWithLifecycle()
     val notice by store.notice.collectAsStateWithLifecycle()
     val loaded by store.loaded.collectAsStateWithLifecycle()
-    val update by updates.available.collectAsStateWithLifecycle()
     // 只观察连接状态的跳变，避免网速计时每秒触发检查。
     LaunchedEffect(store) {
         if (!BuildConfig.DEBUG) {
@@ -60,7 +59,6 @@ enum class Page(val title: String, val icon: Mark) {
         }
     }
     val appPrompt by store.appUpdates.prompt.collectAsStateWithLifecycle()
-    val checkingApp by store.appUpdates.opening.collectAsStateWithLifecycle()
     val isDark = when (prefs.theme) {
         Appearance.Light -> false
         Appearance.Dark -> true
@@ -94,13 +92,11 @@ enum class Page(val title: String, val icon: Mark) {
             val colors = colors(isDark)
             if (android.os.Build.VERSION.SDK_INT >= 29) SideEffect { view.isForceDarkAllowed = false }
             CompositionLocalProvider(LocalPalette provides colors) {
-                // 同时有两个更新时优先提示应用，避免两个系统窗口叠在一起。
+                // 自动提醒仅在首页展示，手动检查可直接在设置页打开。
                 val prompt=appPrompt
                 val home=loaded && page==Page.Home && !routing
                 if (prompt!=null && (prompt.manual || home)) {
                     AppUpdateNotice(store,prompt,connect=connect)
-                } else if (home && !checkingApp && prefs.kernelReminder) update?.let { release ->
-                    KernelNotice(store,release,updates::dismiss)
                 }
                 Column(Modifier.fillMaxSize().background(colors.base).windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                     horizontalAlignment=Alignment.CenterHorizontally) {

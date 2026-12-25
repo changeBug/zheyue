@@ -177,7 +177,7 @@ class ProviderCheckTest {
             report("独立刷新成功，节点与选择保持不变。组数=${p.policy.groups.size} 路由数=${p.rules.size} 有分组路由=${p.policy.targets.size} 说明=${p.warnings.size}")
             store.automatic(p.id,true).join()
             val complete=withTimeoutOrNull(175000) {
-                while (store.testing.value || store.delays.value.size < p.nodes.size) delay(200)
+                while (store.isTesting || store.delays.value.size < p.nodes.size) delay(200)
                 true
             }
             check(complete==true)

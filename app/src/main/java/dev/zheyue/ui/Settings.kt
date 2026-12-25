@@ -96,9 +96,29 @@ import kotlinx.coroutines.*
                 Option(Mark.Home,"添加桌面小组件") { dialog="widget" }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(top=5.dp,bottom=8.dp).height(44.dp)
-            .tap("关于与版本") { dialog="version" },contentAlignment=Alignment.Center) {
-            Label("折跃 ${BuildConfig.VERSION_NAME}   ·   内核与版本  ›",13,palette.muted)
+        Spacer(Modifier.height(18.dp))
+        GroupTitle("版本与更新")
+        Sheet {
+            Column(Modifier.padding(horizontal=18.dp)) {
+                SwitchRow("首页应用更新提醒",prefs.appReminder,Mark.Spark) { enabled ->
+                    if (!enabled) store.appUpdates.dismiss()
+                    store.preference { it.copy(appReminder=enabled) }
+                }
+                Line()
+                var checking by remember { mutableStateOf(false) }
+                Option(Mark.Refresh,"检查更新",if (checking) "检查中…" else "v${BuildConfig.VERSION_NAME}") {
+                    if (!checking) {
+                        checking=true
+                        scope.launch {
+                            try { store.appUpdates.manual()?.let { store.message(it) } }
+                            finally { checking=false }
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(vertical=14.dp),contentAlignment=Alignment.Center) {
+            Label("Mihomo v${BuildConfig.MIHOMO}  ·  IP 地区库 ${BuildConfig.GEO_DATE}",13,palette.muted,lines=2)
         }
     }
     val context = LocalContext.current
@@ -131,7 +151,6 @@ import kotlinx.coroutines.*
                     }) { Label("查看应用信息",14,palette.blue) }
                 }
         }
-        "version" -> Versions(store) { dialog="" }
         "dns" -> DnsDialog(prefs,{ dialog="" }) { server,fake ->
             store.preference { it.copy(dns=server,fakeIp=fake) }
             store.message("DNS 设置将在下次连接时生效")
@@ -237,61 +256,5 @@ import kotlinx.coroutines.*
         if (prefs.protectIp) Note("IP 防泄漏开启期间使用 Fake-IP。")
         else SwitchRow("Fake-IP",fake) { fake=it }
         Note("Fake-IP 用于域名分流，无法单独隐藏公网 IP。")
-    }
-}
-
-/** 设置页可主动重试首页的稳定版检查，不上传订阅信息。 */
-@Composable private fun Versions(store: Store, close: () -> Unit) {
-    val prefs by store.prefs.collectAsStateWithLifecycle()
-    var checked by remember { mutableStateOf(false) }
-    var appResult by remember { mutableStateOf<String?>(null) }
-    var appChecking by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<KernelRelease?>(null) }
-    var checking by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    Panel("内核与版本",Mark.Layers,close,cancel="完成") {
-        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Label("折跃  ${BuildConfig.VERSION_NAME}",17,bold=true)
-            Label("打开折跃时从 GitHub 查询应用更新，确认后才下载安装包。",14,palette.muted,lines=4)
-            SwitchRow("首页应用更新提醒",prefs.appReminder) { enabled ->
-                store.appUpdates.dismiss()
-                store.preference { it.copy(appReminder=enabled) }
-            }
-            appResult?.let { Note(it) }
-            Primary("检查应用更新",appChecking) {
-                appChecking=true
-                appResult=null
-                scope.launch {
-                    appResult=store.appUpdates.manual()
-                    appChecking=false
-                    if (appResult==null) close()
-                }
-            }
-            Line()
-            Label("Mihomo  v${BuildConfig.MIHOMO}  ·  arm64",17,bold=true)
-            Label("IP 地区库  ${BuildConfig.GEO_DATE}")
-            Line()
-            Label("每次打开折跃会向 GitHub 查询内核稳定版。内核和地区库随安装包更新，订阅单独刷新。",14,palette.muted,lines=5)
-            SwitchRow("首页内核更新提醒",prefs.kernelReminder) { enabled ->
-                store.updates.dismiss()
-                store.preference { it.copy(kernelReminder=enabled) }
-            }
-            if (checked && !checking) {
-                val latest=result
-                when {
-                    latest==null -> Note("暂时无法查询，请稍后再试")
-                    newerKernel(latest.version,BuildConfig.MIHOMO) -> ReleaseSummary(latest)
-                    else -> Note("目前没有更新的稳定版")
-                }
-            }
-            Primary("检查内核版本",checking) {
-                checking=true
-                scope.launch {
-                    result=store.updates.manual()
-                    checked=true
-                    checking=false
-                }
-            }
-        }
     }
 }

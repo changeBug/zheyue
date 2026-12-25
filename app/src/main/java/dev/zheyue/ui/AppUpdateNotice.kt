@@ -26,12 +26,12 @@ import java.util.Locale
 /** 按十进制 MB 显示大小和下载进度。 */
 private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_000_000.0)
 
-/** 复用内核提醒的面板和勾选样式，手动检查不会自动恢复已关闭的提醒。 */
+/** 手动检查与首页提醒共用面板，但不继承上一次弹窗的勾选状态。 */
 @Composable internal fun AppUpdateNotice(store:Store,prompt:UpdatePrompt,updates:AppUpdates=store.appUpdates,connect:(()->Unit)?=null) {
     val context=LocalContext.current
     val release=prompt.release
     val stage=prompt.stage
-    var mute by rememberSaveable(release.code) { mutableStateOf(false) }
+    var mute by rememberSaveable(release.code,prompt.manual) { mutableStateOf(false) }
     var warning by rememberSaveable(release.code) { mutableStateOf("") }
     val session by store.session.collectAsState()
     val vault by store.vault.collectAsState()
@@ -64,9 +64,9 @@ private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_0
         else warning="仍未获得安装权限。可再次点击「安装更新」前往系统设置。"
     }
 
-    /** 勾选后无论选择稍后还是下载都持久保存，不改变内核提醒。 */
+    /** 首页选择不再提醒后，关闭与下载都会持久保存这项偏好。 */
     fun saveMute() {
-        if (mute) store.preference { it.copy(appReminder=false) }
+        if (!prompt.manual && mute) store.preference { it.copy(appReminder=false) }
     }
     val action=if (waiting) null else if (useVpn && !connected && !running && !ready) "连接并下载" else when(stage) {
         UpdateStage.Offer -> "立即下载"
@@ -141,7 +141,7 @@ private fun updateSize(bytes:Long)=String.format(Locale.ROOT,"%.1f MB",bytes/1_0
                 AppCheck(mute)
                 Label("不再提醒",15,modifier=Modifier.padding(start=10.dp))
             }
-            if (mute) Note("在「设置 → 内核与版本」中可恢复应用更新提醒。")
+            if (mute) Note("在「设置 → 首页应用更新提醒」中可恢复提醒。")
         }
     }
 }

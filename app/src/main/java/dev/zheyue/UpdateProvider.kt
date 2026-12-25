@@ -33,7 +33,7 @@ internal object UpdateInstaller {
         val code=if (Build.VERSION.SDK_INT>=28) apk.longVersionCode else apk.versionCode.toLong()
         require(apk.packageName==context.packageName && apk.versionName==release.version && code==release.code.toLong())
         val localCode=if (Build.VERSION.SDK_INT>=28) installed.longVersionCode else installed.versionCode.toLong()
-        require(code>localCode && dev.zheyue.data.newerKernel(release.version,installed.versionName.orEmpty()))
+        require(code>localCode && dev.zheyue.data.newerAppVersion(release.version,installed.versionName.orEmpty()))
         val expected=signers(installed)
         require(expected.isNotEmpty() && signers(apk)==expected)
     }

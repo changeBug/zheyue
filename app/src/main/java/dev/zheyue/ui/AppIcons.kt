@@ -65,7 +65,7 @@ internal suspend fun launcherApps(context: Context): List<LocalApp> = withContex
     }
 }
 
-/** 首页仅选名单是分应用页的快捷入口。待重连时区分当前接管与下次预览。 */
+/** 首页仅选名单是分应用页的快捷入口。自动重连期间区分当前接管与下次预览。 */
 @Composable internal fun HomeApps(scope: HomeAppScope, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=55.dp).tap("查看分应用代理",scale=.985f,action=open)
         .padding(horizontal=20.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -77,7 +77,7 @@ internal suspend fun launcherApps(context: Context): List<LocalApp> = withContex
             val limit=if (count>fit) (fit-1).coerceAtLeast(0) else fit
             if (limit>0) IconStrip(scope.packages,limit,31)
         }
-        Label(if (scope.pending) "待重连" else "${scope.packages.size} 个应用",14,
+        Label(if (scope.pending) "重连中" else "${scope.packages.size} 个应用",14,
             if (scope.pending) palette.blue else palette.muted)
         Spacer(Modifier.width(6.dp))
         Glyph(Mark.Chevron,palette.faint,18)

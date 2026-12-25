@@ -11,13 +11,23 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
+/** 仅比较正式三段版本号，避免把 1.19.9 误认为比 1.19.35 新。 */
+internal fun newerAppVersion(remote: String, installed: String): Boolean {
+    val stable=Regex("""[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}""")
+    if (!stable.matches(remote) || !stable.matches(installed)) return false
+    val a=remote.split('.').map(String::toInt)
+    val b=installed.split('.').map(String::toInt)
+    for (i in a.indices) if (a[i]!=b[i]) return a[i]>b[i]
+    return false
+}
+
 /** 发布清单只提供版本和摘要，下载地址始终从固定仓库及受限版本号构造。 */
 internal data class AppRelease(val version:String, val code:Int, val size:Long, val sha256:String,
                                val notes:List<String>, val source:String) {
     val filename get()="Zheyue-$version-arm64.apk"
     val endpoint get()="$REPO/releases/download/v$version/$filename"
     /** 系统版本号和显示版本都必须向前，拒绝退回旧包或预览版。 */
-    fun newerThan(localCode:Int,localVersion:String)=code>localCode && newerKernel(version,localVersion)
+    fun newerThan(localCode:Int,localVersion:String)=code>localCode && newerAppVersion(version,localVersion)
 }
 
 private const val REPO="https://github.com/changeBug/zheyue"

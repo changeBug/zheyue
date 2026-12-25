@@ -9,6 +9,7 @@ import dev.zheyue.*
 import dev.zheyue.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -62,7 +63,11 @@ class TunnelService : VpnService() {
             try {
                 connectivity.registerDefaultNetworkCallback(callback)
                 store.ready.await()
-                runTunnel()
+                // 变更名单仅替换当前服务内的网卡与内核。停止或撤销授权会取消整个循环。
+                while (isActive) {
+                    runTunnel()
+                    ensureActive()
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: InputError) { store.message(e.text) }
             catch (e: Exception) { store.diagnostic?.invoke(e.javaClass.simpleName); store.message("VPN 启动失败，请检查系统授权与网络") }
@@ -108,9 +113,18 @@ class TunnelService : VpnService() {
                     store.session.value = Session(Phase.Running,SystemClock.elapsedRealtime(),alwaysOn=alwaysOn(),lockdown=lockdown(),appliedApps=applied)
                 }
                 try {
-                    collectStatistics(core)
-                }
-                finally { store.cancelAutomatic(); store.live = null }
+                    if (applied==null) collectStatistics(core)
+                    else untilAppRoutingChanges(store.prefs,applied) { collectStatistics(core) }
+                    currentCoroutineContext().ensureActive()
+                    // 先禁用切换线路等操作，再退出两个 use 释放旧内核和网卡，避免新旧连接并存。
+                    store.mutation.withLock {
+                        currentCoroutineContext().ensureActive()
+                        store.session.update { state ->
+                            if (state.phase==Phase.Running) Session(phase=Phase.Starting,alwaysOn=state.alwaysOn,lockdown=state.lockdown)
+                            else state
+                        }
+                    }
+                } finally { store.cancelAutomatic(); store.live = null }
             }
         }
     }
@@ -142,7 +156,7 @@ class TunnelService : VpnService() {
             val needAuto = profile?.usesAutomatic(prefs)==true
             if (needAuto && (!wasAutomatic || networkChanged || revision!=lastProfile || nowTick-lastCheck>=AutomaticChoice.PERIOD_MS)) {
                 // 网络切换或订阅变更后立即重测；已有的前台测速可复用，无需重复发请求。
-                if (!store.testing.value) store.measure(automatic=true)
+                if (!store.isTesting) store.measure(automatic=true)
                 lastCheck=nowTick
             }
             if (networkChanged || lastName != profile?.selected || revision!=lastProfile || lastLabel!=label || wasAutomatic!=needAuto) {

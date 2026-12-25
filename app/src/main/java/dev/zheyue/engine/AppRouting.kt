@@ -5,6 +5,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.VpnService
 import dev.zheyue.data.*
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** 只使用一类 Android 过滤器。仅选模式下折跃本身不在名单中，其余模式显式排除自身避免回环。 */
 internal fun VpnService.Builder.applyAppRouting(routing: AppRouting, context: Context): AppliedApps {
@@ -29,4 +34,13 @@ internal fun VpnService.Builder.applyAppRouting(routing: AppRouting, context: Co
     // Android 空白名单会接管所有应用，必须在 establish 之前终止，不能悄悄扩大范围。
     if (only && registered.isEmpty()) throw InputError("没有可代理的应用，请在分应用代理中重新选择")
     return AppliedApps(routing.mode,requested,registered)
+}
+
+/** 仅在服务持有网卡时监听已保存的范围。首个值也参与比较，覆盖建网过程中保存的变更。 */
+internal suspend fun untilAppRoutingChanges(prefs: StateFlow<Prefs>, applied: AppliedApps,
+    collect: suspend () -> Unit) = coroutineScope {
+    val statistics = launch { collect() }
+    prefs.first { !applied.matches(it.effectiveApps) }
+    // 等待统计、节点探测等子任务退出。用户主动停止时取消信号会直接传到外层，禁止重启。
+    statistics.cancelAndJoin()
 }

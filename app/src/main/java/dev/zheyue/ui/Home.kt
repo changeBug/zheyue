@@ -56,6 +56,14 @@ import kotlin.math.roundToInt
         val graph = (h - 73.dp - hero - 58.dp - gap*2 - 218.dp - 15.dp - planHeight).coerceIn(64.dp,150.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Header("折跃") {
+                val progress by store.progress.collectAsStateWithLifecycle()
+                progress?.let { round ->
+                    Row(Modifier.height(44.dp).tap("查看测速进度",action=nodes).padding(horizontal=7.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Glyph(Mark.Speed,palette.blue,17)
+                        Label(round.label,13,palette.blue,true,Modifier.padding(start=4.dp))
+                    }
+                }
                 if (profile!=null && profile.url.isNotEmpty()) {
                     RefreshAction("刷新套餐信息",refreshing==profile.id,refreshing==null,circle=true) {
                         store.refreshPlan(profile.id)

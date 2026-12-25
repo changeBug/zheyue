@@ -41,3 +41,28 @@ internal fun List<NodeSection>.searchSections(raw: String): List<NodeSection> {
         else item.nodes.filter { it.matchesSearch(query) }.takeIf { it.isNotEmpty() }?.let { item.copy(nodes=it) }
     }
 }
+
+/** 测速期间固定上轮顺序，数字实时更新。补测已计数的节点时只更新延迟。 */
+internal data class ProbeProgress(val total: Int, val ranking: Map<String,Int>,
+    val completed: Int = 0, val retryTotal: Int = 0, val retried: Int = 0) {
+    val retrying get() = retryTotal>0
+    val count get() = if (retrying) "$retried/$retryTotal" else "$completed/$total"
+    val label get() = if (retrying) "补测 $count" else "测速 $count"
+    val fraction get() = if (retrying) retried.toFloat()/retryTotal else completed.toFloat()/total
+
+    /** 补测显示单独的进度，不增加本轮节点总数。 */
+    fun advance(initial: Boolean) = if (initial) copy(completed=completed+1) else copy(retried=retried+1)
+}
+
+/** 稳定排序只改变屏幕上的顺序。同延迟保持订阅顺序，失败和未测节点始终靠后。 */
+internal fun List<Node>.byLatency(samples: Map<String,Int>, ascending: Boolean): List<Node> {
+    if (samples.isEmpty()) return this
+    return sortedBy { node ->
+        val ms = samples[node.name]
+        when {
+            ms==null || ms<=0 -> Long.MAX_VALUE
+            ascending -> ms.toLong()
+            else -> -ms.toLong()
+        }
+    }
+}
