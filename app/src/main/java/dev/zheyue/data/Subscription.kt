@@ -189,7 +189,8 @@ object Subscription {
             policies!=null && (policies.size>512 || policies.values.take(512).any { NodeDns.servers(it).isEmpty() })
         }) warnings.add("节点 DNS 规则含无法使用的地址或超出数量限制，未匹配时使用节点默认上游")
         return Profile(old?.id ?: UUID.randomUUID().toString(), title.trim().ifBlank { "个人线路" }.take(48),
-            url,auto && url.isNotEmpty(),System.currentTimeMillis(),nodes,rules,
+            url,if (!auto || url.isBlank()) UpdateSchedule.manual else old?.schedule?.takeIf { it.enabled } ?: UpdateSchedule(),
+            System.currentTimeMillis(),nodes,rules,
             old?.selected?.takeIf { it in names } ?: nodes.first().name,old?.favorites.orEmpty().intersect(names),
             nodeDns=nodeDns,usage=SubscriptionUsage.withNotes(usage,nodes),autoSelect=old?.autoSelect ?: false,
             nodeServers=NodeDns.defaults(dns),warnings=warnings,policy=policy)

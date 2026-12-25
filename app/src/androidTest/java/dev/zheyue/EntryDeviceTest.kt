@@ -84,7 +84,9 @@ class EntryDeviceTest {
         ui.waitUntil(10000) { store.loaded.value && !store.isTesting }
         val profile=Fixture.profile()
         val original=store.vault.value
+        val prefs=store.prefs.value
         try {
+            store.preference { it.copy(autoProbe=true,probeOnReturn=true) }
             store.vault.value=Vault(listOf(profile),profile.id)
             store.delays.value=emptyMap()
             ui.runOnUiThread { screen.moveTaskToBack(true) }
@@ -101,6 +103,7 @@ class EntryDeviceTest {
             assertEquals(profile.selected,store.vault.value.current?.selected)
             assertEquals(profile.nodes.size,store.vault.value.current?.measurements?.size)
         } finally {
+            store.preference { prefs }
             store.vault.value=original
             Storage(app).write(original)
         }

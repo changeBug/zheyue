@@ -75,11 +75,12 @@ enum class Page(val title: String, val icon: Mark) {
     }
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var routing by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(importRequest) { if (importRequest>0) { routing=false; page=Page.Profiles } }
+    var scheduleId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(importRequest) { if (importRequest>0) { routing=false; scheduleId=null; page=Page.Profiles } }
     val saved = rememberSaveableStateHolder()
     val keyboard = LocalSoftwareKeyboardController.current
     val go: (Page) -> Unit = { keyboard?.hide(); page = it }
-    BackHandler(!routing && page != Page.Home) { go(Page.Home) }
+    BackHandler(!routing && scheduleId==null && page != Page.Home) { go(Page.Home) }
     LaunchedEffect(notice) {
         if (notice != null) {
             delay(if (notice?.undo == null) 3100 else 5000)
@@ -123,7 +124,7 @@ enum class Page(val title: String, val icon: Mark) {
                                             }
                                         }
                                         Page.Nodes -> Nodes(store,vault.current) { go(Page.Profiles) }
-                                        Page.Profiles -> Profiles(store,vault)
+                                        Page.Profiles -> Profiles(store,vault,scheduleId) { scheduleId=it }
                                         Page.Connections -> Connections(store)
                                         Page.Settings -> Settings(store,prefs) { routing=true }
                                     }
@@ -136,7 +137,7 @@ enum class Page(val title: String, val icon: Mark) {
                             notice?.let { ToastBar(it,store) }
                         }
                     }
-                    if (!routing && !WindowInsets.isImeVisible) Nav(page,go)
+                    if (!routing && scheduleId==null && !WindowInsets.isImeVisible) Nav(page,go)
                 }
             }
         }

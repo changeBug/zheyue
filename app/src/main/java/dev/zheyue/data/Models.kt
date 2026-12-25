@@ -15,7 +15,7 @@ data class Node(val name: String, val config: String) {
 }
 
 data class Profile(
-    val id: String, val title: String, val url: String, val auto: Boolean, val updated: Long,
+    val id: String, val title: String, val url: String, val schedule: UpdateSchedule, val updated: Long,
     val nodes: List<Node>, val rules: List<String>, val selected: String, val favorites: Set<String> = emptySet(),
     val measurements: Map<String,LatencySample> = emptyMap(),
     val nodeDns: Map<String,List<String>> = emptyMap(),
@@ -23,6 +23,7 @@ data class Profile(
     val needsRefresh: Boolean = false, val nodeServers: List<String> = emptyList(),
     val warnings: List<String> = emptyList(), val policy: RoutingPolicy = RoutingPolicy()
 ) {
+    val auto get() = url.isNotBlank() && schedule.enabled
     val current = nodes.find { it.name == selected } ?: nodes.first()
 
     /** 分组分流只在规则模式生效，其他模式保留组内选择供切回时使用。 */
@@ -72,7 +73,8 @@ data class Prefs(
     val appRouting: AppRouting = AppRouting(), val protectIp: Boolean = false,
     val showIdle: Boolean = true, val plainNotification: Boolean = false,
     val showControls: Boolean = true,
-    val appReminder: Boolean = true
+    val appReminder: Boolean = true,
+    val autoProbe: Boolean = true, val probeOnReturn: Boolean = false
 ) {
     // 保护期间保留原偏好，关闭后恢复用户的模式和分应用例外。
     val effectiveMode get() = if (protectIp && mode == Mode.Direct) Mode.Global else mode
@@ -141,7 +143,7 @@ fun Vault.encode(): ByteArray {
             samples.put(JSONArray().put(name).put(value.ms).put(value.at))
         }
         entries.put(JSONObject().put("id", p.id).put("title", p.title).put("url", p.url)
-            .put("auto", p.auto).put("updated", p.updated).put("nodes", JSONArray(p.nodes.map { it.config }))
+            .put("auto", p.auto).put("schedule",p.schedule.encode()).put("updated", p.updated).put("nodes", JSONArray(p.nodes.map { it.config }))
             .put("rules", JSONArray(p.rules)).put("selected", p.selected).put("favorites", JSONArray(p.favorites))
             .put("measurements",samples).put("nodeDns",NodeDns.encode(p.nodeDns))
             .put("usage",p.usage?.encode()).put("autoSelect",p.autoSelect)
@@ -172,7 +174,8 @@ fun decodeVault(bytes: ByteArray): Vault {
                     put(name,LatencySample(ms,row.optLong(2,0)))
             }
         }
-        Profile(p.getString("id"), p.getString("title"), p.getString("url"), p.getBoolean("auto"),
+        Profile(p.getString("id"), p.getString("title"), p.getString("url"),
+            UpdateSchedule.decode(p.optJSONObject("schedule"),p.getString("url").isNotBlank() && (p.optBoolean("auto") || p.has("schedule"))),
             p.getLong("updated"), p.getJSONArray("nodes").strings().map { Node(JSONObject(it).getString("name"),it) },
             p.getJSONArray("rules").strings(), p.getString("selected"), p.getJSONArray("favorites").strings().toSet(),cache,
             NodeDns.decode(p.optJSONObject("nodeDns")),SubscriptionUsage.decode(p.optJSONObject("usage")),

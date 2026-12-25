@@ -62,7 +62,8 @@ class Storage(context: Context) {
             getString("dns","").orEmpty(),getBoolean("fakeIp",true),
             AppRouting.decode(getString("appRouting.v1",null),getStringSet("excluded",null).orEmpty()),
             getBoolean("protectIp",false),getBoolean("showIdle",true),getBoolean("plainNotification",false),
-            getBoolean("showControls",true),getBoolean("appReminder",true))
+            getBoolean("showControls",true),getBoolean("appReminder",true),
+            getBoolean("autoProbe",true),getBoolean("probeOnReturn",false))
     }
 
     /** 偏好写入批量提交，旋转屏幕时读取内存值。 */
@@ -84,6 +85,8 @@ class Storage(context: Context) {
             putBoolean("showControls",p.showControls)
             remove("kernelReminder")
             putBoolean("appReminder",p.appReminder)
+            putBoolean("autoProbe",p.autoProbe)
+            putBoolean("probeOnReturn",p.probeOnReturn)
         }
     }
 }

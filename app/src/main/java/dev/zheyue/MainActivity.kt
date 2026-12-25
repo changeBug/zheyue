@@ -21,11 +21,11 @@ class MainActivity : ComponentActivity() {
     private var importRequest by mutableIntStateOf(0)
     private var newOpening=true
 
-    /** 冷启动和从后台回到主界面各测速和检查应用更新一次，权限对话框收起或页面重绘不触发。 */
+    /** 交由进程级设置决定是否测速，应用版本检查独立执行，权限对话框收起或页面重绘不触发。 */
     override fun onStart() {
         super.onStart()
         if (newOpening) {
-            store.measureOnEntry()
+            store.onEntry()
             if (!BuildConfig.DEBUG) store.appUpdates.opened(store.prefs.value.appReminder)
         }
         newOpening=false

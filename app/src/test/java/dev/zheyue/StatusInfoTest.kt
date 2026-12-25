@@ -8,7 +8,7 @@ import org.junit.Test
 class StatusInfoTest {
     private val gb=1L shl 30
     private val usage=SubscriptionUsage(6*gb,60*gb,500*gb,null,expiryNote="2027-01-22")
-    private val profile=Profile("one","测试","https://example.invalid/private",false,123L,
+    private val profile=Profile("one","测试","https://example.invalid/private",UpdateSchedule.manual,123L,
         listOf(Node("东京 01","{}")),listOf("MATCH,GLOBAL"),"东京 01",usage=usage)
 
     /** 提供固定快照，不依赖真机时间、网络或订阅。 */

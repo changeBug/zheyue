@@ -37,7 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 /** 订阅卡保持常用动作直接可见，编辑、删除和本地导入放在次级菜单。 */
-@Composable fun Profiles(store: Store, vault: Vault) {
+@Composable fun Profiles(store: Store, vault: Vault, scheduleId: String?, openSchedule: (String?) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Profile?>(null) }
     var editing by remember { mutableStateOf<Profile?>(null) }
@@ -48,7 +48,7 @@ import java.util.*
     val choose: (Profile,ProfileDialog) -> Unit = { profile,state -> target=profile; dialog=state }
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
-    var auto by remember { mutableStateOf(true) }
+    var schedule by remember { mutableStateOf(UpdateSchedule()) }
     var saving by remember { mutableStateOf(false) }
     val busy by store.busy.collectAsStateWithLifecycle()
     val scroll = rememberScrollState()
@@ -71,10 +71,31 @@ import java.util.*
             store.import(title.ifBlank { "本地配置" },"",false,raw)
         }
     }
-    val clear: () -> Unit = { title=""; url=""; editing=null; auto=true }
+    val clear: () -> Unit = { title=""; url=""; editing=null; schedule=UpdateSchedule() }
     val edit: (Profile?) -> Unit = { item ->
-        editing=item; title=item?.title.orEmpty(); url=item?.url.orEmpty(); auto=item?.auto ?: true
+        editing=item; title=item?.title.orEmpty(); url=item?.url.orEmpty(); schedule=item?.schedule ?: UpdateSchedule()
         scope.launch { scroll.animateScrollTo(scroll.maxValue) }
+    }
+    // 空 ID 表示尚未提交的表单。地址与名称始终留在内存中，不写入系统状态。
+    if (scheduleId!=null) {
+        val profile=vault.profiles.find { it.id==scheduleId }
+        if (scheduleId.isNotEmpty() && profile==null) {
+            val loaded by store.loaded.collectAsStateWithLifecycle()
+            if (loaded) LaunchedEffect(scheduleId) { openSchedule(null) }
+            return
+        }
+        SchedulePage(store,profile?.title ?: title.ifBlank { "新订阅" },profile?.schedule ?: schedule,
+            back={ openSchedule(null) }) { draft ->
+            if (profile!=null) {
+                store.saveSchedule(profile.id,draft)
+                if (editing?.id==profile.id) {
+                    editing=store.vault.value.profiles.find { it.id==profile.id }
+                    schedule=editing?.schedule ?: draft
+                }
+            } else schedule=draft
+            openSchedule(null)
+        }
+        return
     }
     Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
         Header("订阅") {
@@ -90,10 +111,15 @@ import java.util.*
         vault.profiles.sortedByDescending { it.id == vault.current?.id }.forEach { p ->
             key(p.id) {
                 ProfileCard(p,p.id==vault.current?.id,updating==p.id,busy || changing,
-                    more={ choose(p,ProfileDialog.Manage) },use={ choose(p,ProfileDialog.Use) }) {
+                    schedule={ openSchedule(p.id) },more={ choose(p,ProfileDialog.Manage) },use={ choose(p,ProfileDialog.Use) }) {
                     store.action { store.import(p.title,p.url,p.auto,old=p) }
                 }
                 Spacer(Modifier.height(18.dp))
+            }
+        }
+        if (vault.profiles.any { it.url.isNotBlank() }) {
+            Box(Modifier.fillMaxWidth().padding(bottom=17.dp),contentAlignment=Alignment.Center) {
+                Label("每个订阅可单独设置更新周期",13,palette.muted)
             }
         }
         Sheet {
@@ -127,7 +153,7 @@ import java.util.*
                 }
                 Spacer(Modifier.height(7.dp))
                 Line()
-                SwitchRow("自动更新",auto) { auto=it }
+                ScheduleRow(schedule) { keyboard?.hide(); openSchedule("") }
                 Line()
                 Spacer(Modifier.height(17.dp))
                 Primary(if (editing==null) "导入订阅" else "保存并更新",saving) {
@@ -136,12 +162,12 @@ import java.util.*
                     else if (!busy) {
                         val name = title
                         val link = url
-                        val refresh = auto
+                        val refresh = schedule
                         val old = editing
                         saving=true
                         store.action {
                             try {
-                                store.import(name,link,refresh,old=old)
+                                store.import(name,link,refresh.enabled,old=old,plan=refresh)
                                 withContext(Dispatchers.Main) {
                                     if (url == link && title == name) clear()
                                     scope.launch { scroll.animateScrollTo(0) }
@@ -235,7 +261,7 @@ private enum class ProfileDialog { Manage, Use, Delete, Details, Policy }
 
 /** 直接使用和刷新各自拥有独立按钮，管理入口不会与二者争抢触控区域。 */
 @Composable private fun ProfileCard(profile: Profile,active: Boolean,updating: Boolean,disabled: Boolean,
-    more: () -> Unit,use: () -> Unit,refresh: () -> Unit) {
+    schedule: () -> Unit,more: () -> Unit,use: () -> Unit,refresh: () -> Unit) {
     val green = Color(0xFF0D844D)
     val time = if (System.currentTimeMillis()-profile.updated < 60000) "刚刚更新"
         else SimpleDateFormat("MM/dd HH:mm",Locale.CHINA).format(Date(profile.updated))
@@ -271,6 +297,10 @@ private enum class ProfileDialog { Manage, Use, Delete, Details, Policy }
             else if (active) IconAction(Mark.Chevron,"管理本地配置",palette.muted,onClick=more)
         }
         profile.usage?.let { Quota(it) }
+        if (profile.url.isNotBlank()) {
+            Line(17)
+            Box(Modifier.padding(horizontal=17.dp)) { ScheduleRow(profile.schedule,schedule) }
+        }
         if (profile.needsRefresh) {
             Line(16)
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp).tap("更新旧版配置",!disabled,action=refresh)

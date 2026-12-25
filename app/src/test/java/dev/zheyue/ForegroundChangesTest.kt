@@ -40,7 +40,7 @@ class ForegroundChangesTest {
     @Test fun sortedGroups() {
         val inner=PolicyGroup("一","select",listOf("慢","超时","快"),300,50)
         val outer=PolicyGroup("二","select",listOf("并列","一","快"),300,50)
-        val p=Profile("id","示例","",false,1L,nodes,emptyList(),"慢",policy=RoutingPolicy(listOf(inner,outer)))
+        val p=Profile("id","示例","",UpdateSchedule.manual,1L,nodes,emptyList(),"慢",policy=RoutingPolicy(listOf(inner,outer)))
         val sections=p.sections()
         assertEquals(listOf("快","慢","超时"),sections.first().nodes.byLatency(results,true).map { it.name })
         assertEquals(listOf("并列","快","慢","超时"),sections[1].nodes.byLatency(results,true).map { it.name })
@@ -52,7 +52,7 @@ class ForegroundChangesTest {
     @Test fun targetsResolveFullGroup() {
         val inner=PolicyGroup("内层","select",listOf("慢","超时"),300,50)
         val outer=PolicyGroup("外层","select",listOf("内层","慢","快","DIRECT"),300,50)
-        val profile=Profile("id","示例","",false,1L,nodes,emptyList(),"慢",
+        val profile=Profile("id","示例","",UpdateSchedule.manual,1L,nodes,emptyList(),"慢",
             policy=RoutingPolicy(listOf(inner,outer)),autoSelect=true)
         val found=profile.sections().searchSections("快").single()
         assertEquals(1,found.nodes.size)

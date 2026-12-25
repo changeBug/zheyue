@@ -2,7 +2,6 @@ package dev.zheyue
 
 import android.app.Application
 import android.content.Context
-import androidx.work.*
 import dev.zheyue.data.*
 import dev.zheyue.engine.Core
 import kotlinx.coroutines.*
@@ -10,7 +9,6 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 class Zheyue : Application() {
     val store by lazy { Store(this) }
@@ -67,6 +65,10 @@ class Store(val app: Context) {
     internal val isTesting get() = progress.value!=null
     val loaded = MutableStateFlow(false)
     val mutation = Mutex()
+    private val schedules=ProfileWork(app)
+    private val refreshLock=Mutex()
+    private val entries=EntryGate()
+    private val firstProfileReady=CompletableDeferred<Unit>()
     private var readFailed = false
     @Volatile var live: Core? = null
     internal var diagnostic: ((String) -> Unit)? = null
@@ -83,6 +85,14 @@ class Store(val app: Context) {
         }
         catch (_: Exception) { readFailed = true; message("无法解密本机订阅，已保留原文件") }
         finally { loaded.value = true }
+    }
+
+    init {
+        scope.launch {
+            try { restoreSchedules(reset=false) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message("订阅定时任务未恢复，请重新打开应用") }
+        }
     }
 
     /** 事件通过状态发送，点击撤销后只应用于原订阅。 */
@@ -140,7 +150,7 @@ class Store(val app: Context) {
     }
 
     /** 校验下载内容并单独启动无网卡的内核。只在校验完成后串行提交。 */
-    suspend fun import(title: String, url: String, auto: Boolean, raw: String? = null, old: Profile? = null, background: Boolean = false) {
+    suspend fun import(title: String, url: String, auto: Boolean, raw: String? = null, old: Profile? = null, background: Boolean = false, plan: UpdateSchedule? = null) {
         ready.await()
         if (!busy.compareAndSet(false,true)) throw InputError("订阅正在更新")
         updating.value = old?.id
@@ -156,23 +166,28 @@ class Store(val app: Context) {
                 if (old != null && (latest == null || latest.updated != old.updated || latest.url != old.url))
                     throw InputError("订阅已更改，请刷新后重试")
                 if (old == null && new.url.isNotEmpty() && v.profiles.any { it.url == new.url }) throw InputError("该链接已经导入")
+                currentCoroutineContext().ensureActive()
+                if (latest!=null && old?.schedule!=latest.schedule && (background || plan!=null))
+                    throw InputError("更新计划已更改，请重新打开订阅")
                 if (latest != null && v.current?.id == new.id && background) ensureIdle()
                 if (latest!=null && latest.policy.enabled && !new.policy.enabled)
                     throw InputError("更新缺少已启用的订阅策略，已保留原配置")
                 val names = new.nodes.map { it.name }.toSet()
                 if (latest!=null && latest.selected !in names && new.warnings.any { it.startsWith("已跳过") })
                     throw InputError("更新中有节点无法解析，已保留当前线路")
-                val final = if (latest == null) new else new.copy(selected=latest.selected.takeIf { it in names } ?: new.selected,
+                val schedule = if (new.url.isBlank()) UpdateSchedule.manual else plan ?: latest?.schedule ?: new.schedule
+                val final = if (latest == null) new.copy(schedule=schedule) else new.copy(selected=latest.selected.takeIf { it in names } ?: new.selected,
                     favorites=latest.favorites.intersect(names),autoSelect=latest.autoSelect,
                     policy=new.policy.inherit(latest.policy),
-                    auto=if (background) latest.auto else auto && new.url.isNotEmpty())
+                    schedule=schedule)
                 val all = if (latest == null) v.profiles + final else v.profiles.map { if (it.id == final.id) final else it }
                 val active = v.current?.id ?: final.id
                 val next = Vault(all,active)
                 if (final.id==active) saveRoute(next) else save(next)
                 if (final.id == active) clearMeasurements()
+                // 后台任务只登记下一期，不能取消自己。主动刷新可清掉此前的重试。
+                if (background) schedules.enqueue(final) else schedules.replace(final)
             }
-            schedule()
             if (!background) {
                 val status = if (old == null) "已导入 ${new.nodes.size} 个节点" else "订阅已更新"
                 message(if (new.warnings.isEmpty()) status else "$status，点订阅卡片查看兼容说明")
@@ -209,13 +224,52 @@ class Store(val app: Context) {
         finally { refreshingPlan.compareAndSet(source.id,null) }
     }
 
-    /** 有自动更新任务时才注册，网络可用后约每 12 小时执行。 */
-    private fun schedule() {
-        val wm = WorkManager.getInstance(app)
-        if (vault.value.profiles.none { it.auto }) wm.cancelUniqueWork("refresh")
-        else wm.enqueueUniquePeriodicWork("refresh",ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<RefreshWorker>(12,TimeUnit.HOURS).setInitialDelay(12,TimeUnit.HOURS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+    /** 只提交当前订阅的周期，保留下载时间、节点和运行中的 VPN。 */
+    suspend fun saveSchedule(id: String, plan: UpdateSchedule) = withContext(Dispatchers.IO) {
+        mutation.withLock {
+            val data=vault.value
+            val source=data.profiles.find { it.id==id && it.url.isNotBlank() } ?: throw InputError("该订阅已移除")
+            if (source.schedule!=plan) {
+                val updated=source.copy(schedule=plan.copy(since=System.currentTimeMillis()))
+                save(data.copy(profiles=data.profiles.map { if (it.id==id) updated else it }))
+                schedules.replace(updated)
+            }
+        }
+        message("已保存订阅更新计划")
+    }
+
+    /** 系统时钟或时区变化时重新换算本地时间，和编辑操作共用写锁。 */
+    internal suspend fun restoreSchedules(reset: Boolean) {
+        ready.await()
+        if (readFailed) return
+        mutation.withLock {
+            schedules.restore(vault.value.profiles,reset)
+        }
+    }
+
+    /** 每个工作只携带订阅 ID 和到期时间。执行前检查计划，已过期的任务不访问网络。 */
+    internal suspend fun refreshDue(id: String, due: Long): Boolean {
+        ready.await()
+        if (readFailed) return false
+        val profile=vault.value.profiles.find { it.id==id } ?: return true
+        if (profile.due()!=due || due>System.currentTimeMillis()) {
+            schedules.enqueue(profile,force=profile.due()==due)
+            return true
+        }
+        return autoRefresh(profile)
+    }
+
+    /** 多份自动任务串行使用验证内核，用户编辑、手动刷新或取消计划后不再提交旧结果。 */
+    private suspend fun autoRefresh(source: Profile): Boolean = refreshLock.withLock {
+        val data=vault.value
+        val current=data.profiles.find { it.id==source.id } ?: return@withLock true
+        if (source.updated!=current.updated || source.schedule!=current.schedule || !current.auto) return@withLock true
+        if (data.current?.id==source.id && session.value.phase!=Phase.Idle) return@withLock false
+        try {
+            import(current.title,current.url,true,old=current,background=true)
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
     }
 
     /** 活跃隧道不替换底层节点表，避免界面和真正出口不一致。 */
@@ -237,7 +291,7 @@ class Store(val app: Context) {
             val next = Vault(items,active)
             if (!remove) saveRoute(next) else save(next)
             if (v.active != active) clearMeasurements()
-            schedule()
+            if (remove) schedules.cancel(id)
             message(if (remove) "已删除订阅" else "已切换至${item.title}")
         } } finally { switching.value=false }
     }
@@ -423,9 +477,49 @@ class Store(val app: Context) {
         }
     }
 
-    /** 等待读取完成后再启动整份订阅的测速，不主动连接 VPN，也不改变用户的自动选择开关。 */
-    internal fun measureOnEntry() = action {
-        measure(opening=true)
+    /** 首次进入先更新当前订阅再测速，其余订阅不阻塞首轮测速。 */
+    internal fun onEntry() {
+        val event=entries.enter(prefs.value)
+        if (!event.launch) {
+            if (event.probe) action {
+                // 冷启动下载期间反复进出，避免先对即将替换的旧节点发起测速。
+                firstProfileReady.await()
+                if (prefs.value.autoProbe && prefs.value.probeOnReturn) measure(opening=true)
+            }
+            return
+        }
+        action {
+            val data=vault.value
+            val startup=data.profiles.filter { it.auto && it.schedule.cycle==UpdateCycle.Launch }
+            val active=data.current
+            try {
+                if (active!=null && session.value.phase==Phase.Idle) {
+                    if (active in startup) autoRefreshOnEntry(active)
+                    else if ((active.due() ?: Long.MAX_VALUE)<=System.currentTimeMillis()) autoRefresh(active)
+                } else if (active!=null && active in startup) {
+                    scope.launch { refreshOnLaunch(active) }
+                }
+            } finally {
+                if (event.probe && prefs.value.autoProbe) measure(opening=true)
+                firstProfileReady.complete(Unit)
+            }
+            for (item in startup) if (item.id!=active?.id) scope.launch { refreshOnLaunch(item) }
+        }
+    }
+
+    /** 使用中的线路延后更新，切换订阅、停止 VPN 或修改计划时重新校验。 */
+    private suspend fun refreshOnLaunch(source: Profile) {
+        combine(session,vault,busy) { state,data,working ->
+            val current=data.profiles.find { it.id==source.id }
+            current?.schedule!=source.schedule || current.updated!=source.updated ||
+                (!working && (state.phase==Phase.Idle || data.current?.id!=source.id))
+        }.first { it }
+        autoRefreshOnEntry(source)
+    }
+
+    /** 一份订阅下载失败不会影响其他订阅，也不会阻止旧节点正常测速。 */
+    private suspend fun autoRefreshOnEntry(source: Profile) {
+        if (!autoRefresh(source)) message("启动更新未完成，已保留原订阅")
     }
 
     /** 前台和手动测速覆盖所有节点，后台择优可以按批次检测。 */
@@ -529,22 +623,5 @@ class Store(val app: Context) {
     /** 断开隧道后停止由连接触发的自动检测，保留用户手动发起的检测。 */
     @Synchronized fun cancelAutomatic() {
         if (backgroundProbe) measure?.cancel()
-    }
-}
-
-/** 系统调度后台更新，使用中的订阅延迟重试，永不自动中断 VPN。 */
-class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,params) {
-    /** 每份订阅独立处理，以免一个错误阻塞其他更新。 */
-    override suspend fun doWork() = withContext(Dispatchers.IO) {
-        val store = (applicationContext as Zheyue).store
-        store.ready.await()
-        var again = false
-        for (item in store.vault.value.profiles.filter { it.auto }) {
-            if (item.id == store.vault.value.current?.id && store.session.value.phase != Phase.Idle) { again = true; continue }
-            try { store.import(item.title,item.url,true,old=item,background=true) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { again = true }
-        }
-        if (again && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }

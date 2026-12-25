@@ -78,6 +78,8 @@ import kotlinx.coroutines.*
             }
         }
         Spacer(Modifier.height(14.dp))
+        ProbeSettings(store,prefs)
+        Spacer(Modifier.height(14.dp))
         GroupTitle("交互")
         Sheet {
             Column(Modifier.padding(horizontal=18.dp)) {

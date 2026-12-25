@@ -163,7 +163,7 @@ class ProviderCheckTest {
         val store=(ctx.applicationContext as Zheyue).store
         store.ready.await()
         val original=store.vault.value
-        val p=source.copy(usage=null,auto=false)
+        val p=source.copy(usage=null,schedule=UpdateSchedule.manual)
         val oldPrefs=store.prefs.value
         val disk=Storage(ctx)
         try {
