@@ -123,7 +123,7 @@ class StatusCenter(private val app: Zheyue) {
 
     /** 在同一线程读取最新状态，避免排队中的旧事件在断开后重新发出连接中通知。 */
     private fun read(session: Session=store.session.value) = statusInfo(store.vault.value.current,store.prefs.value,
-        session,store.delays.value,store.probing.value?.name,store.isTesting,store.refreshingPlan.value,store.planResult.value)
+        session,store.delays.value,store.probing.value?.name,store.testingSelected,store.refreshingPlan.value,store.planResult.value)
 
     /** 首次前台化必须同步执行，不能等待订阅解密、权限回调或网络连接。 */
     fun begin(service: VpnService, always: Boolean) {

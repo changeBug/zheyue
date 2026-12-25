@@ -48,6 +48,46 @@ class ForegroundChangesTest {
         assertEquals("慢",p.selected)
     }
 
+    /** 搜索仅限制展示，分组测速仍覆盖完整去重成员，且单测不接受未知名称。 */
+    @Test fun targetsResolveFullGroup() {
+        val inner=PolicyGroup("内层","select",listOf("慢","超时"),300,50)
+        val outer=PolicyGroup("外层","select",listOf("内层","慢","快","DIRECT"),300,50)
+        val profile=Profile("id","示例","",false,1L,nodes,emptyList(),"慢",
+            policy=RoutingPolicy(listOf(inner,outer)),autoSelect=true)
+        val found=profile.sections().searchSections("快").single()
+        assertEquals(1,found.nodes.size)
+        val targets=ProbeTarget.Group(found.group?.name).resolve(profile)
+        assertEquals(listOf("慢","超时","快"),targets.map { it.name })
+        assertEquals(listOf("并列","未知","异常"),ProbeTarget.Group(null).resolve(profile).map { it.name })
+        assertTrue(ProbeTarget.Group("旧组").resolve(profile).isEmpty())
+        assertTrue(ProbeTarget.Single("已删除").resolve(profile).isEmpty())
+        val single=ProbeTarget.Single("快").resolve(profile)
+        assertEquals(listOf("快"),AutomaticChoice.probeProfile(profile,single).nodes.map { it.name })
+        assertTrue(profile.autoSelect)
+        assertEquals("慢",profile.selected)
+    }
+
+    /** 只有有效延迟决定组排名，单个共享成员复测会同步调整它所在的每一个组。 */
+    @Test fun rerankGroups() {
+        val groups=listOf(NodeSection(null,listOf(nodes[0],nodes[1])),
+            NodeSection(null,listOf(nodes[2])),NodeSection(null,listOf(nodes[1],nodes[4])))
+        assertEquals(listOf(28,216,null),groups.rankedGroups(results,true).map { it.second })
+        assertEquals(listOf(216,28,null),groups.rankedGroups(results,false).map { it.second })
+        val changed=results+("超时" to 5)
+        assertEquals(listOf(5,5,28),groups.rankedGroups(changed,true).map { it.second })
+        assertEquals(listOf("超时","慢"),groups.first().nodes.byLatency(changed,true).map { it.name })
+        assertEquals(28,changed["快"])
+    }
+
+    /** 局部进度不会让其他未测速节点或当前线路显示为正在测试。 */
+    @Test fun scopedProgress() {
+        val progress=ProbeProgress(1,results,target=ProbeTarget.Single("快"),members=setOf("快"))
+        assertTrue(progress.includes("快"))
+        assertFalse(progress.includes("慢"))
+        assertFalse(progress.includes(null))
+        assertEquals("1/1",progress.advance(true).count)
+    }
+
     /** 重复来源和改名不影响网卡，真正减少成员只结束一轮工作且等待清理。 */
     @Test fun onlyEffectiveChanges() = runBlocking {
         val prefs=MutableStateFlow(Prefs(appRouting=only))

@@ -92,12 +92,12 @@ import kotlinx.coroutines.*
                     Row(Modifier.padding(horizontal=18.dp,vertical=5.dp)) {
                         MenuLine(Mark.Filter,"订阅策略","${profile.policy.groups.size} 个策略组 · 按目标分流") { showGroups=true }
                     }
-                } else AutoRow(profile,delays[profile.selected],testing) { store.automatic(profile.id,!profile.autoSelect) }
+                } else AutoRow(profile,delays[profile.selected],progress?.includes(profile.selected)==true) { store.automatic(profile.id,!profile.autoSelect) }
             }
             Spacer(Modifier.height(14.dp))
         }
         if (tab=="分组" && profile!=null) {
-            GroupedNodes(store,profile,query,grouped,delays,testing,ranking,ascending) { showGroups=true }
+            GroupedNodes(store,profile,query,grouped,delays,progress,ranking,ascending) { showGroups=true }
         } else if (list.isEmpty()) {
             Empty(when {
                 profile == null -> "添加订阅后，节点将显示在这里"
@@ -110,7 +110,8 @@ import kotlinx.coroutines.*
                     // 把位置纳入键，避免重排后列表跟随旧首行滚走，导致最快节点在屏幕外。
                     itemsIndexed(list,key={ index,node -> "$index:${node.name}" }) { i,node ->
                         if (i>0) Line(16)
-                        NodeItem(node,profile!!.current.name==node.name && !grouped,node.name in profile.favorites,delays[node.name],testing,
+                        NodeItem(node,profile!!.current.name==node.name && !grouped,node.name in profile.favorites,delays[node.name],progress,
+                            { store.measureTarget(profile,ProbeTarget.Single(node.name)) },
                             { if (grouped) showGroups=true else store.choose(node.name,expected=profile.id) },
                             { store.choose(node.name,star=true,expected=profile.id) })
                     }
@@ -123,9 +124,11 @@ import kotlinx.coroutines.*
 
 /** 分组浏览与是否启用订阅路由相互独立。长列表由同一个 LazyColumn 处理，避免嵌套滚动。 */
 @Composable private fun GroupedNodes(store: Store, profile: Profile, query: String, grouped: Boolean,
-    delays: Map<String,Int>, testing: Boolean, ranking: Map<String,Int>, ascending: Boolean, policy: () -> Unit) {
+    delays: Map<String,Int>, progress: ProbeProgress?, ranking: Map<String,Int>, ascending: Boolean, policy: () -> Unit) {
     val sections = remember(profile.nodes,profile.policy.groups) { profile.sections() }
-    val visible = remember(sections,query) { sections.searchSections(query) }
+    val ranked=remember(sections,ranking,ascending) { sections.rankedGroups(ranking,ascending) }
+    val visible=remember(ranked,query) { ranked.map { it.first }.searchSections(query) }
+    val summaries=remember(ranked) { ranked.associateBy { it.first.group?.name } }
     var open by rememberSaveable(profile.id,profile.updated,query) {
         mutableStateOf(if (query.isBlank()) null else visible.firstOrNull()?.group?.name.orEmpty())
     }
@@ -157,7 +160,10 @@ import kotlinx.coroutines.*
             }
             item("header:$key") {
                 if (index>0) Spacer(Modifier.height(12.dp))
-                GroupHeader(section,expanded) {
+                val (full,fastest)=summaries.getValue(group?.name)
+                GroupHeader(full,expanded,fastest,progress,measure={
+                    store.measureTarget(profile,ProbeTarget.Group(group?.name))
+                }) {
                     if (section.nodes.isEmpty()) policy()
                     else open=if (expanded) null else key
                 }
@@ -168,7 +174,8 @@ import kotlinx.coroutines.*
                 val shape=if (last) RoundedCornerShape(bottomStart=22.dp,bottomEnd=22.dp) else RectangleShape
                 Column(Modifier.fillMaxWidth().background(palette.card,shape)) {
                     Line(16)
-                    NodeItem(node,current==node.name,node.name in profile.favorites,delays[node.name],testing,{
+                    NodeItem(node,current==node.name,node.name in profile.favorites,delays[node.name],progress,
+                        { store.measureTarget(profile,ProbeTarget.Single(node.name)) },{
                         when {
                             !grouped -> store.choose(node.name,expected=profile.id)
                             group?.type=="select" && node.name in group.members -> selecting=group to node
@@ -192,9 +199,10 @@ import kotlinx.coroutines.*
 }
 
 /** 组标题以订阅原名为主，类型和真实节点数为辅助信息。 */
-@Composable private fun GroupHeader(section: NodeSection, expanded: Boolean, toggle: () -> Unit) {
+@Composable private fun GroupHeader(section: NodeSection, expanded: Boolean, fastest: Int?,
+    progress: ProbeProgress?, measure: () -> Unit, toggle: () -> Unit) {
     val icon=when (section.group?.type) {
-        "url-test" -> Mark.Speed
+        "url-test" -> Mark.Pulse
         "fallback" -> Mark.Refresh
         "load-balance" -> Mark.Nodes
         else -> Mark.Layers
@@ -218,6 +226,17 @@ import kotlinx.coroutines.*
             Label(name,17,bold=true,lines=2)
             Spacer(Modifier.height(3.dp))
             Label("${section.label} · ${section.nodes.size} 个节点",13,palette.muted,lines=2)
+        }
+        val active=progress?.target==ProbeTarget.Group(section.group?.name)
+        if (section.nodes.isNotEmpty()) {
+            Column(horizontalAlignment=Alignment.End) {
+                if (active) Label(progress!!.count,13,palette.blue,true)
+                else if (fastest!=null) {
+                    Label("最快\n$fastest ms",13,Color(latencyColor(fastest,palette.dark)),true,
+                        lines=2,align=TextAlign.End)
+                }
+            }
+            ProbeButton("测速分组 $name",progress==null,active,measure)
         }
         Box(Modifier.rotate(angle)) { Glyph(Mark.Chevron,if (expanded) palette.blue else palette.faint,19,2.2f) }
     }
@@ -249,21 +268,33 @@ import kotlinx.coroutines.*
     }
 }
 
-/** 星标单独命中，快速收藏不会切换活动线路。 */
-@Composable private fun NodeItem(node: Node, active: Boolean, favorite: Boolean, ms: Int?, testing: Boolean,
-    select: () -> Unit, star: () -> Unit) {
+/** 独立点击区，不触发外层展开或选路。已有任务只能从页头明确停止。 */
+@Composable private fun ProbeButton(label: String,enabled: Boolean,active: Boolean,click: () -> Unit) {
+    Box(Modifier.size(44.dp).semantics {
+        contentDescription=label
+        if (active) stateDescription="测速中"
+    }.tap(label,enabled,scale=.82f,action=click),contentAlignment=Alignment.Center) {
+        if (active) CircularProgressIndicator(Modifier.size(18.dp),color=palette.blue,strokeWidth=2.dp)
+        else Glyph(Mark.Speed,if (enabled) palette.blue else palette.faint,21)
+    }
+}
+
+/** 测速、收藏与选路各自独立，只有当前检测范围内的节点显示等待标记。 */
+@Composable private fun NodeItem(node: Node, active: Boolean, favorite: Boolean, ms: Int?, progress: ProbeProgress?,
+    measure: () -> Unit, select: () -> Unit, star: () -> Unit) {
     val scale = animateFloatAsState(if (favorite) 1.12f else 1f,if (reduced) snap() else spring(.39f,390f),label="收藏")
     val alpha by animateFloatAsState(if (active) 1f else 0f,tween(motion(180)),label="选择")
     Row(Modifier.fillMaxWidth().heightIn(min=51.dp).padding(start=8.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min=51.dp).semantics { selected=active }
             .tap(node.label,scale=.982f,action=select),verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.width(34.dp).alpha(alpha),contentAlignment=Alignment.Center) { Glyph(Mark.Check,palette.blue,21,2.9f) }
+            Box(Modifier.width(25.dp).alpha(alpha),contentAlignment=Alignment.Center) { Glyph(Mark.Check,palette.blue,21,2.9f) }
             Flag(node.country,31)
-            Spacer(Modifier.width(13.dp))
+            Spacer(Modifier.width(9.dp))
             Label(node.label,16,bold=true,lines=2,modifier=Modifier.weight(1f).padding(end=5.dp,top=5.dp,bottom=5.dp))
-            Latency(ms,15,testing)
+            Latency(ms,14,progress?.includes(node.name)==true)
         }
-        Box(Modifier.size(46.dp).semantics { contentDescription=if (favorite) "取消收藏${node.label}" else "收藏${node.label}" }
+        ProbeButton("测速节点 ${node.label}",progress==null,progress?.target==ProbeTarget.Single(node.name),measure)
+        Box(Modifier.size(42.dp).semantics { contentDescription=if (favorite) "取消收藏${node.label}" else "收藏${node.label}" }
             .tap("切换收藏",scale=.79f,action=star).graphicsLayer { scaleX=scale.value; scaleY=scale.value },contentAlignment=Alignment.Center) {
             Glyph(Mark.Star,if (favorite) palette.blue else palette.faint,21,2f,favorite)
         }

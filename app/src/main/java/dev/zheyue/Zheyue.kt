@@ -60,7 +60,10 @@ class Store(val app: Context) {
     val refreshingPlan = MutableStateFlow<String?>(null)
     val planResult = MutableStateFlow<PlanResult?>(null)
     internal val progress = MutableStateFlow<ProbeProgress?>(null)
-    internal val testing = progress.map { it!=null }.distinctUntilChanged()
+    internal val testing = combine(progress,vault) { round,data ->
+        round?.includes(data.current?.selected)==true
+    }.distinctUntilChanged()
+    internal val testingSelected get() = progress.value?.includes(vault.value.current?.selected)==true
     internal val isTesting get() = progress.value!=null
     val loaded = MutableStateFlow(false)
     val mutation = Mutex()
@@ -425,11 +428,28 @@ class Store(val app: Context) {
         measure(opening=true)
     }
 
-    /** 前台和手动测速覆盖所有节点。重复进入复用进行中的全量任务，只有手动按钮可停止测速。 */
-    @Synchronized fun measure(automatic: Boolean=false, first: Boolean=false, opening: Boolean=false) {
+    /** 前台和手动测速覆盖所有节点，后台择优可以按批次检测。 */
+    internal fun measure(automatic: Boolean=false, first: Boolean=false, opening: Boolean=false) {
+        startMeasurement(automatic,first,opening,null,null)
+    }
+
+    /** 按钮只申请本行或完整分组的测速，不执行选路操作。 */
+    internal fun measureTarget(source: Profile, target: ProbeTarget) {
+        startMeasurement(false,false,false,source,target)
+    }
+
+    /** 同一时刻只允许一个独立测速内核。局部按钮不会误停已有任务。 */
+    @Synchronized private fun startMeasurement(automatic: Boolean, first: Boolean, opening: Boolean,
+        source: Profile?, target: ProbeTarget?) {
         val p=vault.value.current
+        if (source!=null && (p?.id!=source.id || p.updated!=source.updated)) return
         val running=measure
         if (running!=null) {
+            if (target!=null) return
+            if (opening && progress.value?.target!=null) {
+                pendingFullProbe=true
+                return
+            }
             if (!automatic && !opening) {
                 pendingFullProbe=false
                 running.cancel()
@@ -445,14 +465,16 @@ class Store(val app: Context) {
             return
         }
         if (automatic && !p.usesAutomatic(prefs.value)) return
-        val targets=if (automatic) AutomaticChoice.batch(p,autoRound++) else p.nodes
+        val targets=target?.resolve(p) ?: if (automatic) AutomaticChoice.batch(p,autoRound++) else p.nodes
+        if (targets.isEmpty()) return
         backgroundProbe=automatic
-        progress.value=ProbeProgress(targets.size,delays.value)
+        progress.value=ProbeProgress(targets.size,delays.value,target=target,
+            members=if (targets.size==p.nodes.size) null else targets.mapTo(hashSetOf()) { it.name })
         probing.value=null
         val job=action {
             val measured=java.util.concurrent.ConcurrentHashMap<String,Int>()
             Core(app,File(app.filesDir,"probe")).use { test ->
-                test.start(p,prefs.value)
+                test.start(if (target==null) p else AutomaticChoice.probeProfile(p,targets),prefs.value)
                 probeBatch(test,p,targets,4,measured)
             }
             val retry=AutomaticChoice.retries(targets,measured)
@@ -464,13 +486,28 @@ class Store(val app: Context) {
                 if (latest?.id!=p.id || latest.updated!=p.updated) return@action
                 try {
                     Core(app,File(app.filesDir,"probe")).use { fresh ->
-                        fresh.start(AutomaticChoice.retryProfile(p,retry),prefs.value)
+                        fresh.start(AutomaticChoice.probeProfile(p,retry),prefs.value)
                         probeBatch(fresh,p,retry,2,measured)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { currentCoroutineContext().ensureActive() }
             }
-            finishMeasurement(p,measured,automatic || opening,first)
+            if (target==null) finishMeasurement(p,measured,automatic || opening,first)
+            else {
+                // 局部样本不代表全订阅，不能用来替换当前线路或触发自动选择。
+                cacheMeasurements(p,measured)
+                currentCoroutineContext().ensureActive()
+                when (target) {
+                    is ProbeTarget.Single -> measured[target.name]?.let {
+                        message("${targets.single().label} · ${latencyValue(it)}")
+                    }
+                    is ProbeTarget.Group -> {
+                        val ok=measured.values.filter { it>0 }
+                        val summary=ok.minOrNull()?.let { "最快 $it ms" } ?: "暂无可用节点"
+                        message("${target.name ?: "未分组"} · ${ok.size}/${targets.size} 可用，$summary")
+                    }
+                }
+            }
         }
         measure=job
         // 任务可能在第一次调度前就被停止。完成回调覆盖该路径，并确保旧内核关闭后才能重新测速。

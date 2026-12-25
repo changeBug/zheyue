@@ -69,7 +69,7 @@ class PowerWidget : AppWidgetProvider() {
             val phase = store.session.value.phase
             val active = phase == Phase.Running
             val profile = store.vault.value.current
-            val info = widgetInfo(profile,store.delays.value,store.probing.value?.name,store.isTesting)
+            val info = widgetInfo(profile,store.delays.value,store.probing.value?.name,store.testingSelected)
             val flag = info.country.takeIf { it.length == 2 }?.let { widgetFlag(it,context.resources.displayMetrics.density) }
             val dark = when (store.prefs.value.theme) {
                 Appearance.Light -> false

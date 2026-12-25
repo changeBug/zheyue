@@ -1,0 +1,10 @@
+#!/bin/sh
+# 只处理本机主动创建的正式发布提交，普通提交、分支合并和脚本的清单提交直接跳过。
+set -eu
+[ "$(git branch --show-current)" = main ] || exit 0
+git log -1 --format=%s | grep -Eq '^release: v[0-9]+\.[0-9]+\.[0-9]+$' || exit 0
+[ -z "${ZHEYUE_SKIP_RELEASE:-}" ] || exit 0
+if [ "${ZHEYUE_OFFLINE_BUILD:-0}" = 1 ]; then
+    exec python3 tools/release.py --publish --offline
+fi
+exec python3 tools/release.py --publish

@@ -13,10 +13,10 @@ internal object AutomaticChoice {
         return if (failed.size in 1..limit && samples.values.any { it>0 }) failed else emptyList()
     }
 
-    /** 补测独立于真实隧道，只装载失败的节点和原解析配置，不带入策略组和周期检查。 */
-    fun retryProfile(profile: Profile, failed: List<Node>): Profile {
-        require(failed.isNotEmpty())
-        return profile.copy(nodes=failed,selected=failed.first().name,rules=listOf("MATCH,GLOBAL"),
+    /** 单独测速和补测只装载目标节点和原解析配置，不带入策略组和周期检查。 */
+    fun probeProfile(profile: Profile, targets: List<Node>): Profile {
+        require(targets.isNotEmpty())
+        return profile.copy(nodes=targets,selected=targets.first().name,rules=listOf("MATCH,GLOBAL"),
             policy=RoutingPolicy(),measurements=emptyMap(),autoSelect=false)
     }
 

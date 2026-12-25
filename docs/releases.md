@@ -1,6 +1,17 @@
 # 折跃版本维护
 
-应用只读取GitHub changeBug/zheyue 的 main 分支的 update.json。发行版、内核和订阅各自更新，不需要将访问令牌写入客户端。
+## 本机自动发布
+
+在原签名电脑安装 GitHub CLI 并授权，确认 GitHub 的公开仓库为远端 github，Gitee 私有镜像为 origin。自动发布只在本地启用，源码包不含凭据。首次安装前应检查该仓库未配置其他 hooksPath，也不要覆盖已有钩子。可以用 \`cp -n tools/post-commit .git/hooks/post-commit\` 安装。
+
+1. 在 app/build.gradle 递增 versionName 和 versionCode，在 CHANGELOG.md 写对应版本的 1 到 8 条功能。保留原 update.json。检查所有待公开的代码和文档，排除个人资料。可以运行 \`python3 tools/release.py --offline\` 在本机预演构建。
+2. 在 main 暂存审核过的文件，用 \`git commit -m "release: v0.1.12"\` 提交，下一版替换为实际版本。只有这种标题才会启动发布。普通提交、保存文件、标签切换和脚本生成的清单提交均不触发。设置 ZHEYUE_OFFLINE_BUILD=1 可以让 Gradle 使用离线依赖，ZHEYUE_SKIP_RELEASE=1 可跳过本次发布。
+3. 本机执行单元测试、Lint、构建、核验签名和内核，推送源码及标签并创建 GitHub 草稿。确认附件大小和 SHA-256 后才公开，再免登录逐字节比对 APK，通过后才推送手机清单和 README，生成本地源码包并同步 Gitee。最后检查手机的主、备用清单。脚本不会连接设备或安装应用。
+4. Git 提交成功只表示代码已保存，请以脚本末尾“发布完成”和线上清单为准。中途失败可在相同提交执行 \`python3 tools/release.py --publish\`，使用原有 APK 恢复，不覆盖同名附件。清单同步之后的镜像或网络检查错误不会撤回已发布的更新。
+
+## 手动发布
+
+应用只读取 GitHub changeBug/zheyue 的 main 分支的 update.json。发行版、内核和订阅各自更新，不需要将访问令牌写入客户端。
 
 1. 递增 app/build.gradle 中的 versionCode 和 versionName，修改 README 下载链接，在 CHANGELOG.md 顶部按现有格式写入该版本的 1 至 8 条说明。
 2. 按 README 构建与测试。沿用已发布 APK 的签名，核对上一版与新版的 apksigner verify --print-certs 证书 SHA-256。将个人版复制到 output/Zheyue-版本号-arm64.apk。

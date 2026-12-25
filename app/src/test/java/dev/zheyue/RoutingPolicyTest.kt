@@ -201,7 +201,7 @@ class RoutingPolicyTest {
         val few=mapOf("A" to 120,"B" to TIMEOUT)
         assertEquals(listOf("B"),AutomaticChoice.retries(profile.nodes,few).map { it.name })
         val original=profile.copy(nodeDns=mapOf("example.org" to listOf("223.5.5.5")),autoSelect=true)
-        val probe=AutomaticChoice.retryProfile(original,AutomaticChoice.retries(original.nodes,few))
+        val probe=AutomaticChoice.probeProfile(original,AutomaticChoice.retries(original.nodes,few))
         assertEquals(listOf("B"),probe.nodes.map { it.name })
         assertEquals("B",probe.selected)
         assertEquals("A",original.selected)
