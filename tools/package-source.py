@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE_FILES = (
-    ".gitignore", "README.md", "CHANGELOG.md", "LICENSE", "settings.gradle", "build.gradle", "gradle.properties",
+    ".gitignore", "README.md", "CHANGELOG.md", "LICENSE", "update.json", "settings.gradle", "build.gradle", "gradle.properties",
     "gradlew", "gradlew.bat", "app/build.gradle",
 )
 FOLDERS = ("app/src", "gradle/wrapper", "tools", "core", "docs")
