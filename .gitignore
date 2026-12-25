@@ -1,0 +1,18 @@
+.gradle/
+.idea/
+.tools/
+**/build/
+local.properties
+*.iml
+.DS_Store
+.kotlin/
+*.jks
+*.keystore
+output/
+app/.cxx/
+# 正式包内的 Android 内核可由固定版本归档和 tools/build-core.sh 重建。
+app/src/main/jniLibs/arm64-v8a/libmihomo.so
+*.apk
+*.pem
+*.key
+.env*

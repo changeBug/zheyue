@@ -1,0 +1,15 @@
+<resources>
+    <string name="widget_label">折跃 · VPN 开关</string>
+    <string name="widget_toggle">切换 VPN 连接</string>
+    <string name="widget_status">折跃 · 未连接</string>
+    <string name="widget_placeholder">当前节点</string>
+    <string name="widget_latency">未测速</string>
+    <string name="widget_description">查看节点与延迟，点按开关连接或断开</string>
+    <style name="WidgetTransition" parent="android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

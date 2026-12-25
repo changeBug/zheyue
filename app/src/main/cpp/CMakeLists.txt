@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(zheyue C)
+add_library(launcher SHARED launcher.c)
+target_compile_options(launcher PRIVATE -Wall -Wextra -Werror)
+target_link_options(launcher PRIVATE -Wl,-z,max-page-size=16384)

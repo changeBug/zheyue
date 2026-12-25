@@ -1,0 +1,6 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_state" android:layout_width="match_parent" android:layout_height="16dp"
+    android:gravity="center_vertical" android:text="@string/widget_status" android:textColor="#656D7D"
+    android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
+    android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+    android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp"/>

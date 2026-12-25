@@ -1,0 +1,6 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="39dp" android:height="39dp" android:gravity="center">
+        <shape android:shape="oval"><solid android:color="@color/shade_neutral"/></shape>
+    </item>
+    <item android:width="21dp" android:height="21dp" android:gravity="center" android:drawable="@drawable/shade_stop"/>
+</layer-list>

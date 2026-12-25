@@ -1,0 +1,28 @@
+<resources>
+    <style name="ShadeText">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/shade_ink</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+    <style name="ShadeText.Sub">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/shade_muted</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+    <style name="ShadeAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">46dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:paddingHorizontal">6dp</item>
+    </style>
+    <string name="shade_remaining">剩余流量</string>
+    <string name="shade_expiry">到期时间</string>
+</resources>

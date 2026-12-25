@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 折叠高度限制为 48dp。保留单独的电源触控区，无需先找到系统的展开箭头。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="48dp"
+    android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:layout_marginEnd="5dp">
+        <TextView android:id="@+id/shade_compact_title" style="@style/ShadeText" android:textSize="14sp"/>
+        <TextView android:id="@+id/shade_compact_detail" style="@style/ShadeText.Sub" android:layout_marginTop="2dp"
+            android:textSize="12sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp"/>
+    </LinearLayout>
+    <ImageView android:id="@+id/shade_compact_power" android:layout_width="48dp" android:layout_height="48dp"
+        android:scaleType="centerInside" android:padding="4dp" android:contentDescription="@null"/>
+</LinearLayout>

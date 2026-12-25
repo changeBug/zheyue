@@ -1,0 +1,4 @@
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_button" android:layout_width="48dp" android:layout_height="48dp"
+    android:padding="11dp" android:layout_gravity="center" android:contentDescription="@string/widget_toggle"
+    android:src="@drawable/power_idle" android:background="@drawable/power_off"/>

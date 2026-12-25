@@ -1,0 +1,9 @@
+settingsEvaluated { settings ->
+    [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
+        repos.clear()
+        repos.maven { url 'https://maven.aliyun.com/repository/google'; content { includeGroupByRegex "com\\.android.*"; includeGroupByRegex "androidx.*"; includeGroupByRegex "com\\.google.*" } }
+        repos.maven { url 'https://maven.aliyun.com/repository/central' }
+        repos.google()
+        repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+    }
+}

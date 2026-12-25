@@ -1,0 +1,254 @@
+package dev.zheyue.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.interaction.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.zheyue.*
+import dev.zheyue.data.*
+import kotlinx.coroutines.*
+
+/** 搜索和收藏过滤保留选中项的真实状态，长列表按需创建节点行。 */
+@Composable fun Nodes(store: Store, profile: Profile?, subscribe: () -> Unit) {
+    var query by rememberSaveable(profile?.id) { mutableStateOf("") }
+    val hasSections = profile?.policy?.groups?.isNotEmpty()==true
+    val tabs = if (hasSections) listOf("全部","分组","收藏") else listOf("全部","收藏")
+    var filter by rememberSaveable(profile?.id,hasSections) { mutableStateOf("全部") }
+    val tab = filter.takeIf { it in tabs } ?: "全部"
+    val testing by store.testing.collectAsStateWithLifecycle()
+    val delays by store.delays.collectAsStateWithLifecycle()
+    val prefs by store.prefs.collectAsStateWithLifecycle()
+    val grouped = profile?.usesPolicy(prefs)==true
+    var showGroups by remember(profile?.id,profile?.updated) { mutableStateOf(false) }
+    if (showGroups && profile!=null) PolicyDialog(store,profile) { showGroups=false }
+    val list = remember(profile?.nodes,profile?.favorites,query,tab) {
+        profile?.nodes.orEmpty().filter {
+            (tab!="收藏" || it.name in profile!!.favorites) && it.matchesSearch(query.trim())
+        }
+    }
+    Column {
+        Header("节点") {
+            Row(Modifier.height(48.dp).tap(if (testing) "停止测速" else "测速") { store.measure() }.padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                if (testing) CircularProgressIndicator(Modifier.size(20.dp),color=palette.blue,strokeWidth=2.dp)
+                else Glyph(Mark.Speed,palette.blue,24)
+                Spacer(Modifier.width(7.dp))
+                Label(if (testing) "停止" else "测速",17,palette.blue,true)
+            }
+        }
+        Field(query,if (tab=="分组") "搜索分组或节点" else "搜索节点",search=true) { query=it }
+        Spacer(Modifier.height(15.dp))
+        Segment(tabs,tabs.indexOf(tab)) { filter=tabs[it] }
+        Spacer(Modifier.height(17.dp))
+        if (profile!=null && tab=="全部" && query.isBlank()) {
+            Sheet {
+                if (grouped) {
+                    Row(Modifier.padding(horizontal=18.dp,vertical=5.dp)) {
+                        MenuLine(Mark.Filter,"订阅策略","${profile.policy.groups.size} 个策略组 · 按目标分流") { showGroups=true }
+                    }
+                } else AutoRow(profile,delays[profile.selected],testing) { store.automatic(profile.id,!profile.autoSelect) }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        if (tab=="分组" && profile!=null) {
+            GroupedNodes(store,profile,query,grouped,delays,testing) { showGroups=true }
+        } else if (list.isEmpty()) {
+            Empty(when {
+                profile == null -> "添加订阅后，节点将显示在这里"
+                query.isNotBlank() -> "没有匹配的节点"
+                else -> "点按节点右侧的星标即可收藏"
+            },if (profile==null) "添加订阅" else null,subscribe)
+        } else {
+            Sheet {
+                LazyColumn(contentPadding=PaddingValues(vertical=3.dp)) {
+                    itemsIndexed(list,key={ _,node -> node.name }) { i,node ->
+                        if (i>0) Line(16)
+                        NodeItem(node,profile!!.current.name==node.name && !grouped,node.name in profile.favorites,delays[node.name],testing,
+                            { if (grouped) showGroups=true else store.choose(node.name,expected=profile.id) },
+                            { store.choose(node.name,star=true,expected=profile.id) })
+                    }
+                    item { Spacer(Modifier.height(3.dp)) }
+                }
+            }
+        }
+    }
+}
+
+/** 分组浏览与是否启用订阅路由相互独立。长列表由同一个 LazyColumn 处理，避免嵌套滚动。 */
+@Composable private fun GroupedNodes(store: Store, profile: Profile, query: String, grouped: Boolean,
+    delays: Map<String,Int>, testing: Boolean, policy: () -> Unit) {
+    val sections = remember(profile.nodes,profile.policy.groups) { profile.sections() }
+    val visible = remember(sections,query) { sections.searchSections(query) }
+    var open by rememberSaveable(profile.id,profile.updated,query) {
+        mutableStateOf(if (query.isBlank()) null else visible.firstOrNull()?.group?.name.orEmpty())
+    }
+    var selecting by remember(profile.id,profile.updated) { mutableStateOf<Pair<PolicyGroup,Node>?>(null) }
+    if (visible.isEmpty()) {
+        Empty("没有匹配的分组或节点")
+        return
+    }
+    LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(bottom=8.dp)) {
+        item("section-actions") {
+            Row(Modifier.fillMaxWidth().padding(horizontal=5.dp).heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically) {
+                Label(if (grouped) "正在按订阅策略分流" else "按订阅分组浏览",14,palette.muted,modifier=Modifier.weight(1f),lines=2)
+                Box(Modifier.heightIn(min=48.dp).tap("管理订阅策略",action=policy).padding(horizontal=7.dp),contentAlignment=Alignment.Center) {
+                    Label("订阅策略",15,palette.blue,true)
+                }
+            }
+        }
+        visible.forEachIndexed { index,section ->
+            val group=section.group
+            val key=group?.name.orEmpty()
+            val expanded=open==key && section.nodes.isNotEmpty()
+            val current = when {
+                !grouped -> profile.selected
+                group?.type=="select" -> group.selection(profile.policy.choices[group.name])
+                else -> null
+            }
+            item("header:$key") {
+                if (index>0) Spacer(Modifier.height(12.dp))
+                GroupHeader(section,expanded) {
+                    if (section.nodes.isEmpty()) policy()
+                    else open=if (expanded) null else key
+                }
+            }
+            if (expanded) itemsIndexed(section.nodes,key={ i,_ -> "member:$i:$key" }) { i,node ->
+                val last=i==section.nodes.lastIndex
+                val shape=if (last) RoundedCornerShape(bottomStart=22.dp,bottomEnd=22.dp) else RectangleShape
+                Column(Modifier.fillMaxWidth().background(palette.card,shape)) {
+                    Line(16)
+                    NodeItem(node,current==node.name,node.name in profile.favorites,delays[node.name],testing,{
+                        when {
+                            !grouped -> store.choose(node.name,expected=profile.id)
+                            group?.type=="select" && node.name in group.members -> selecting=group to node
+                            else -> policy()
+                        }
+                    },{ store.choose(node.name,star=true,expected=profile.id) })
+                    if (last) Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+    }
+    selecting?.let { (group,node) ->
+        Panel("切换组内节点",Mark.Nodes,{ selecting=null },"确认切换",{
+            store.policy(profile,true,profile.policy.choices+(group.name to node.name))
+            selecting=null
+        }) {
+            Label("将「${group.name}」切换到「${node.label}」？",17,lines=5)
+            Note("其他策略组的选择保持不变，已有连接会重新建立。")
+        }
+    }
+}
+
+/** 组标题以订阅原名为主，类型和真实节点数为辅助信息。 */
+@Composable private fun GroupHeader(section: NodeSection, expanded: Boolean, toggle: () -> Unit) {
+    val icon=when (section.group?.type) {
+        "url-test" -> Mark.Speed
+        "fallback" -> Mark.Refresh
+        "load-balance" -> Mark.Nodes
+        else -> Mark.Layers
+    }
+    val angle by animateFloatAsState(if (expanded) 90f else 0f,tween(motion(190)),label="展开分组")
+    val shape=if (expanded) RoundedCornerShape(topStart=22.dp,topEnd=22.dp) else corners
+    val name=section.title
+    val action=if (section.nodes.isEmpty()) "查看策略" else if (expanded) "收起分组" else "展开分组"
+    // 只绘制圆角底色。展开时不动态切换硬件图层的裁剪路径，兼容旧版 MIUI 的渲染器。
+    Row(Modifier.fillMaxWidth().semantics {
+        contentDescription="$action $name"
+        stateDescription=if (expanded) "已展开" else "已收起"
+    }.tap("$action $name",scale=.986f,action=toggle).background(palette.card,shape)
+        .heightIn(min=77.dp).padding(horizontal=16.dp,vertical=11.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(41.dp).background(palette.blue.copy(.1f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
+            Glyph(icon,palette.blue,23)
+        }
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f).padding(end=6.dp)) {
+            Label(name,17,bold=true,lines=2)
+            Spacer(Modifier.height(3.dp))
+            Label("${section.label} · ${section.nodes.size} 个节点",13,palette.muted,lines=2)
+        }
+        Box(Modifier.rotate(angle)) { Glyph(Mark.Chevron,if (expanded) palette.blue else palette.faint,19,2.2f) }
+    }
+}
+
+/** 规则和全局都可选自动线路，显示实际选中的节点，关闭后保留该线路。 */
+@Composable private fun AutoRow(profile: Profile, ms: Int?, testing: Boolean, toggle: () -> Unit) {
+    val active = profile.autoSelect
+    Row(Modifier.fillMaxWidth().heightIn(min=78.dp).semantics {
+        stateDescription=if (active) "已开启" else "已关闭"
+        contentDescription="自动选择"
+        toggleableState=if (active) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off
+    }.tap("自动选择",role=Role.Switch,scale=.985f,action=toggle).padding(horizontal=18.dp,vertical=10.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Glyph(Mark.Refresh,palette.blue,26,2f)
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.width(.7.dp).height(38.dp).background(palette.line))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f).padding(end=8.dp)) {
+            Label("自动选择",17,bold=true,lines=2)
+            Spacer(Modifier.height(3.dp))
+            if (active) Row(verticalAlignment=Alignment.CenterVertically) {
+                Label(profile.current.label,14,palette.muted,modifier=Modifier.weight(1f,fill=false))
+                Label(" · ",14,palette.muted)
+                if (testing) Label("测速中",14,palette.muted) else Latency(ms,14)
+            } else Label("每 5 分钟择优，手选可固定",13,palette.muted,lines=2)
+        }
+        Toggle(active)
+    }
+}
+
+/** 星标单独命中，快速收藏不会切换活动线路。 */
+@Composable private fun NodeItem(node: Node, active: Boolean, favorite: Boolean, ms: Int?, testing: Boolean,
+    select: () -> Unit, star: () -> Unit) {
+    val scale = animateFloatAsState(if (favorite) 1.12f else 1f,if (reduced) snap() else spring(.39f,390f),label="收藏")
+    val alpha by animateFloatAsState(if (active) 1f else 0f,tween(motion(180)),label="选择")
+    Row(Modifier.fillMaxWidth().heightIn(min=51.dp).padding(start=8.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min=51.dp).semantics { selected=active }
+            .tap(node.label,scale=.982f,action=select),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.width(34.dp).alpha(alpha),contentAlignment=Alignment.Center) { Glyph(Mark.Check,palette.blue,21,2.9f) }
+            Flag(node.country,31)
+            Spacer(Modifier.width(13.dp))
+            Label(node.label,16,bold=true,lines=2,modifier=Modifier.weight(1f).padding(end=5.dp,top=5.dp,bottom=5.dp))
+            Latency(ms,15,testing)
+        }
+        Box(Modifier.size(46.dp).semantics { contentDescription=if (favorite) "取消收藏${node.label}" else "收藏${node.label}" }
+            .tap("切换收藏",scale=.79f,action=star).graphicsLayer { scaleX=scale.value; scaleY=scale.value },contentAlignment=Alignment.Center) {
+            Glyph(Mark.Star,if (favorite) palette.blue else palette.faint,21,2f,favorite)
+        }
+    }
+}
+
+/** 无内容时只给出与当前任务相关的下一步操作。 */
+@Composable fun Empty(message: String, action: String? = null, click: () -> Unit = {}) {
+    Sheet {
+        Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            Label(message,15,palette.muted,lines=3,align=TextAlign.Center)
+            if (action!=null) Box(Modifier.height(45.dp).tap(action,action=click),contentAlignment=Alignment.Center) {
+                Label(action,16,palette.blue,true)
+            }
+        }
+    }
+}

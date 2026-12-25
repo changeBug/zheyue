@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.098" android:scaleY="0.098" android:translateX="23.9" android:translateY="23.55">
+        <path android:pathData="M49,538 L118,278 C147,162 258,85 364,85 C487,85 569,175 550,297 L528,418 Q526,436 508,441 L67,556 Q44,562 49,538Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="225" android:startY="77" android:endX="363" android:endY="482" android:type="linear">
+                    <item android:offset="0" android:color="#1031C1"/>
+                    <item android:offset=".61" android:color="#1A4EEA"/>
+                    <item android:offset="1" android:color="#3974FF"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M117,543 L167,322 C185,241 270,179 353,179 C444,179 505,244 495,327 L480,448 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="284" android:startY="178" android:endX="352" android:endY="490" android:type="linear" android:startColor="#4786FB" android:endColor="#63B1FF"/>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M191,524 L226,361 C240,307 296,266 345,266 C405,266 444,309 438,365 L427,462 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="297" android:startY="268" android:endX="347" android:endY="489" android:type="linear" android:startColor="#79BAF6" android:endColor="#A0DFFF"/>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FFFFFF" android:pathData="M308,408 A38,38 0,1 1,348 408 L365,469 Q367,474 360,474 H296 Q289,474 291,469 Z"/>
+    </group>
+</vector>

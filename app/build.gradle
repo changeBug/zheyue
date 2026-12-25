@@ -1,0 +1,81 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+def versions = new Properties()
+rootProject.file("core/versions.properties").withInputStream { versions.load(it) }
+android {
+    namespace 'dev.zheyue'
+    compileSdk 36
+    ndkVersion '27.1.12297006'
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    defaultConfig {
+        applicationId 'dev.zheyue'
+        minSdk 26
+        targetSdk 36
+        buildConfigField 'String', 'MIHOMO', '"' + versions.mihomo + '"'
+        buildConfigField 'String', 'GEO_DATE', '"' + versions.geoDate + '"'
+        versionCode 10
+        versionName '0.1.9'
+        manifestPlaceholders = [supportsAlwaysOn: 'true']
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.lab'; manifestPlaceholders = [supportsAlwaysOn: 'false'] }
+        personal {
+            initWith release
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    buildFeatures { compose true; buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+    packaging {
+        jniLibs { useLegacyPackaging true; keepDebugSymbols += '**/libmihomo.so' }
+        resources.excludes += ['META-INF/INDEX.LIST', 'META-INF/DEPENDENCIES']
+    }
+}
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.work:work-runtime-ktx:2.10.1'
+    implementation 'org.yaml:snakeyaml:2.4'
+    // 订阅中的分组过滤表达式只交给有线性匹配时间保证的解析器。
+    implementation 'com.google.re2j:re2j:1.8'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+    androidTestImplementation platform('androidx.compose:compose-bom:2025.05.01')
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+    // 新系统已移除旧版 Espresso 反射使用的 InputManager 接口。
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}
+
+// 打包前同时核对内核与 IP 库，避免版本清单和实际随包文件不一致。
+def coreFile = file('src/main/jniLibs/arm64-v8a/libmihomo.so')
+def geoFile = file('src/main/assets/Country.mmdb')
+tasks.register('verifyRuntime') {
+    inputs.files(coreFile, geoFile, rootProject.file('core/versions.properties'))
+    doLast {
+        if (!coreFile.exists() || coreFile.length() < 1024 * 1024) throw new GradleException('请先执行 tools/build-core.sh')
+        [ (coreFile): versions.bundledCoreSha256, (geoFile): versions.geoSha256 ].each { asset, expected ->
+            def sha = java.security.MessageDigest.getInstance('SHA-256')
+            asset.eachByte(65536) { bytes, len -> sha.update(bytes, 0, len) }
+            if (sha.digest().encodeHex().toString() != expected) {
+                throw new GradleException("${asset.name} 与 core/versions.properties 中的 SHA-256 不匹配，请核对构建产物")
+            }
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn('verifyRuntime') }

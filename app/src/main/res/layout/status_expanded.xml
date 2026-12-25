@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统负责外层卡片、应用标识和折叠箭头。内容高度需给厂商自己的页眉留出空间。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:gravity="center_vertical" android:baselineAligned="false">
+        <TextView android:id="@+id/shade_state" style="@style/ShadeText" android:textSize="17sp" />
+        <TextView android:id="@+id/shade_feedback" style="@style/ShadeText.Sub" android:layout_width="0dp" android:layout_weight="1" android:gravity="end" android:paddingStart="6dp" android:paddingEnd="0dp"/>
+        <Chronometer android:id="@+id/shade_timer" style="@style/ShadeText.Sub" android:textSize="14sp" android:visibility="gone"/>
+    </LinearLayout>
+    <TextView android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/shade_line"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="38dp" android:gravity="center_vertical" android:baselineAligned="false">
+        <ImageView android:id="@+id/shade_flag" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginEnd="9dp" android:contentDescription="@null" />
+        <TextView android:id="@+id/shade_node" style="@style/ShadeText" android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="8dp"/>
+        <TextView android:id="@+id/shade_delay" style="@style/ShadeText.Sub" android:textSize="14sp" android:fontFamily="sans-serif-medium"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/shade_plan" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/shade_line"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:baselineAligned="false" android:paddingVertical="7dp">
+            <LinearLayout android:id="@+id/shade_left" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView style="@style/ShadeText.Sub" android:text="@string/shade_remaining"/>
+                <TextView android:id="@+id/shade_amount" style="@style/ShadeText" android:layout_marginTop="2dp" android:textColor="@color/shade_blue" android:textSize="16sp"/>
+            </LinearLayout>
+            <TextView android:id="@+id/shade_divider" android:layout_width="1dp" android:layout_height="30dp" android:background="@color/shade_line" android:layout_marginEnd="14dp"/>
+            <LinearLayout android:id="@+id/shade_right" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.1" android:orientation="vertical">
+                <TextView style="@style/ShadeText.Sub" android:text="@string/shade_expiry"/>
+                <TextView android:id="@+id/shade_date" style="@style/ShadeText" android:layout_marginTop="2dp"/>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false" android:layout_marginTop="6dp">
+        <LinearLayout android:id="@+id/shade_main" style="@style/ShadeAction" android:background="@drawable/shade_neutral">
+            <ImageView android:id="@+id/shade_power" android:layout_width="18dp" android:layout_height="18dp" android:layout_marginEnd="6dp" android:contentDescription="@null"/>
+            <TextView android:id="@+id/shade_main_label" style="@style/ShadeText" android:textSize="14sp"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/shade_refresh" style="@style/ShadeAction" android:layout_marginStart="10dp" android:background="@drawable/shade_tint">
+            <ImageView android:layout_width="18dp" android:layout_height="18dp" android:layout_marginEnd="6dp" android:src="@drawable/shade_refresh" android:contentDescription="@null"/>
+            <TextView android:id="@+id/shade_refresh_label" style="@style/ShadeText" android:textColor="@color/shade_blue" android:textSize="14sp"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

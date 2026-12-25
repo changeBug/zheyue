@@ -1,0 +1,12 @@
+<resources>
+    <color name="shade_muted">#565F70</color>
+    <color name="shade_blue">#075DCB</color>
+    <color name="shade_green">#00754B</color>
+    <color name="shade_amber">#925400</color>
+    <color name="shade_red">#BE303A</color>
+    <color name="shade_line">#DDE2EA</color>
+    <color name="shade_neutral">#E8ECF2</color>
+    <color name="shade_tint">#E1EDFF</color>
+    <color name="shade_active">#0067ED</color>
+    <color name="shade_ink">#161B27</color>
+</resources>

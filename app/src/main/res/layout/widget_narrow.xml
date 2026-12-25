@@ -1,0 +1,15 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_card" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center_vertical" android:background="@drawable/widget_light"
+    android:paddingHorizontal="9dp">
+    <include layout="@layout/widget_node"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="2dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical" android:gravity="center_vertical">
+            <include layout="@layout/widget_state"/>
+            <include layout="@layout/widget_delay"/>
+        </LinearLayout>
+        <include layout="@layout/widget_power"/>
+    </LinearLayout>
+</LinearLayout>
