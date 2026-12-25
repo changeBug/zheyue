@@ -2,7 +2,7 @@
 
 **Android 8.0 及以上 · arm64-v8a · Mihomo v1.19.36**
 
-[下载 0.1.11](https://github.com/changeBug/zheyue/releases/download/v0.1.11/Zheyue-0.1.11-arm64.apk)　|　[更新日志](CHANGELOG.md)　|　[构建与验证](#编译与验证)　|　[内核源码与许可](core/README.md)
+[下载 0.1.12](https://github.com/changeBug/zheyue/releases/download/v0.1.12/Zheyue-0.1.12-arm64.apk)　|　[更新日志](CHANGELOG.md)　|　[构建与验证](#编译与验证)　|　[内核源码与许可](core/README.md)
 
 折跃使用 Android 原生 VPN 和本机 Mihomo 内核运行。无需登录、广告、账号服务或 root。安装包不预装订阅，也不包含测试手机上的节点。个人版包名为 `dev.zheyue`，仅提供 arm64-v8a 架构。
 
