@@ -47,6 +47,17 @@ class Store(val app: Context) {
     val vault = MutableStateFlow(Vault())
     val prefs = MutableStateFlow(storage.settings())
     val session = MutableStateFlow(Session())
+    internal val log=DiagnosticLog(scope,app.noBackupFilesDir,prefs.value.recordDiagnostics)
+    internal val reconnectRequested=MutableStateFlow(false)
+
+    /** 仅向现有服务发送一次请求，不启动新服务，不改节点、分流或名单。 */
+    internal fun reconnect() {
+        if (session.value.phase==Phase.Running && reconnectRequested.compareAndSet(false,true)) {
+            log.event(VpnEvent.Manual)
+            log.sample(session.value)
+        }
+    }
+
     val notice = MutableStateFlow<Notice?>(null)
     val delays = MutableStateFlow<Map<String,Int>>(emptyMap())
     internal class Probe(val name: String)
@@ -104,6 +115,7 @@ class Store(val app: Context) {
     @Synchronized fun preference(change: (Prefs) -> Prefs) {
         val next = change(prefs.value)
         storage.save(next)
+        if (next.recordDiagnostics!=prefs.value.recordDiagnostics) log.enable(next.recordDiagnostics)
         prefs.value = next
     }
 
@@ -373,6 +385,7 @@ class Store(val app: Context) {
             if (session.value.phase in listOf(Phase.Starting,Phase.Stopping)) throw InputError("请等待连接状态稳定")
             live?.api?.mode(value)
             preference { it.copy(mode=value) }
+            if (live!=null) log.routing(prefs.value,session.value.appliedApps,vault.value.current?.usesPolicy(prefs.value)==true)
             if (vault.value.current?.usesAutomatic(prefs.value)!=true) cancelAutomatic()
         }
     }

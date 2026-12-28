@@ -74,7 +74,8 @@ data class Prefs(
     val showIdle: Boolean = true, val plainNotification: Boolean = false,
     val showControls: Boolean = true,
     val appReminder: Boolean = true,
-    val autoProbe: Boolean = true, val probeOnReturn: Boolean = false
+    val autoProbe: Boolean = true, val probeOnReturn: Boolean = false,
+    val recordDiagnostics: Boolean = true
 ) {
     // 保护期间保留原偏好，关闭后恢复用户的模式和分应用例外。
     val effectiveMode get() = if (protectIp && mode == Mode.Direct) Mode.Global else mode

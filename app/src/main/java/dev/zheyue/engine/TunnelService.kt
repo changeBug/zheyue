@@ -24,7 +24,13 @@ class TunnelService : VpnService() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         /** 默认网络切换时保留原网卡，后续新建连接由系统选路。 */
-        override fun onAvailable(network: Network) { networkVersion.incrementAndGet() }
+        override fun onAvailable(network: Network) {
+            networkVersion.incrementAndGet()
+            store.log.event(VpnEvent.Available)
+        }
+
+        /** 失去默认网络只记事件，不能据此断定本机内核失效。 */
+        override fun onLost(network: Network) { store.log.event(VpnEvent.Lost) }
     }
 
     /** 系统管理的 VPN 需要从系统设置关闭。旧系统不推测常开状态。 */
@@ -41,6 +47,7 @@ class TunnelService : VpnService() {
                 store.message("始终开启的 VPN 请在系统 VPN 设置中关闭")
                 return START_NOT_STICKY
             }
+            store.log.event(VpnEvent.Stop)
             if (sessionJob == null) stopSelfResult(startId) else stopTunnel()
             return START_NOT_STICKY
         }
@@ -51,9 +58,11 @@ class TunnelService : VpnService() {
             return START_NOT_STICKY
         }
         if (sessionJob != null) return START_NOT_STICKY
+        store.log.event(if (systemStart) VpnEvent.SystemStart else VpnEvent.Start)
         try {
             (application as Zheyue).status.begin(this,alwaysOn()==true)
         } catch (_: RuntimeException) {
+            store.log.event(VpnEvent.ForegroundDenied)
             store.message("系统限制了前台服务，请打开折跃检查 VPN 权限")
             stopSelf(startId)
             return START_NOT_STICKY
@@ -63,14 +72,29 @@ class TunnelService : VpnService() {
             try {
                 connectivity.registerDefaultNetworkCallback(callback)
                 store.ready.await()
-                // 变更名单仅替换当前服务内的网卡与内核。停止或撤销授权会取消整个循环。
+                val health=TunnelHealth()
+                var reconnecting=false
+                // 重建只发生在同一服务内，前一轮网卡和内核完全关闭后才允许建立下一轮。
                 while (isActive) {
-                    runTunnel()
+                    store.reconnectRequested.value=false
+                    try {
+                        runTunnel(health,reconnecting)
+                    } catch (fault: TunnelFault) {
+                        ensureActive()
+                        store.log.event(fault.reason)
+                        if (!health.allowRecovery(SystemClock.elapsedRealtime())) {
+                            store.log.event(VpnEvent.Limit)
+                            throw InputError("内核短时间内多次异常，请查看诊断日志")
+                        }
+                        store.log.event(VpnEvent.Recover)
+                        store.message("内核异常，正在恢复连接")
+                    }
                     ensureActive()
+                    reconnecting=true
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: InputError) { store.message(e.text) }
-            catch (e: Exception) { store.diagnostic?.invoke(e.javaClass.simpleName); store.message("VPN 启动失败，请检查系统授权与网络") }
+            catch (e: InputError) { store.log.event(VpnEvent.StartFailed); store.message(e.text) }
+            catch (e: Exception) { store.log.event(VpnEvent.StartFailed); store.diagnostic?.invoke(e.javaClass.simpleName); store.message("VPN 启动失败，请检查系统授权与网络") }
         }
         sessionJob = job
         // 快速连点时任务可能在第一次调度之前被取消。此时协程体内的 finally 不会执行，
@@ -90,7 +114,7 @@ class TunnelService : VpnService() {
     }
 
     /** 网卡句柄始终由服务和内核共同持有，取消、异常、正常结束走同一释放路径。 */
-    private suspend fun runTunnel() {
+    private suspend fun runTunnel(health: TunnelHealth, reconnecting: Boolean) {
         val (profile,prefs) = store.mutation.withLock {
             val p = store.vault.value.current ?: throw InputError("请先添加订阅")
             p to store.prefs.value
@@ -102,9 +126,16 @@ class TunnelService : VpnService() {
             builder.addAllowedApplication("dev.zheyue.lab.test")
             null
         } else builder.applyAppRouting(prefs.effectiveApps,this)
+        store.log.routing(prefs,applied,profile.usesPolicy(prefs))
+        store.log.event(VpnEvent.Establish)
         val fd = builder.establish() ?: throw InputError("系统未授予 VPN 权限")
         fd.use {
-            Core(this,File(filesDir,"tunnel"),store.diagnostic).use { core ->
+            val observe: (String) -> Unit = { line ->
+                store.log.observe(line)
+                store.diagnostic?.invoke(line)
+            }
+            Core(this,File(filesDir,"tunnel"),observe).use { core ->
+                store.log.event(VpnEvent.StartCore)
                 core.start(profile,prefs,fd.fd)
                 currentCoroutineContext().ensureActive()
                 store.mutation.withLock {
@@ -112,25 +143,31 @@ class TunnelService : VpnService() {
                     store.live = core
                     store.session.value = Session(Phase.Running,SystemClock.elapsedRealtime(),alwaysOn=alwaysOn(),lockdown=lockdown(),appliedApps=applied)
                 }
+                health.success()
+                store.log.event(if (reconnecting) VpnEvent.Reconnected else VpnEvent.Running)
                 try {
-                    if (applied==null) collectStatistics(core)
-                    else untilAppRoutingChanges(store.prefs,applied) { collectStatistics(core) }
+                    untilAppRoutingChanges(store.prefs,applied,store.reconnectRequested) { collectStatistics(core,health) }
                     currentCoroutineContext().ensureActive()
-                    // 先禁用切换线路等操作，再退出两个 use 释放旧内核和网卡，避免新旧连接并存。
-                    store.mutation.withLock {
-                        currentCoroutineContext().ensureActive()
-                        store.session.update { state ->
-                            if (state.phase==Phase.Running) Session(phase=Phase.Starting,alwaysOn=state.alwaysOn,lockdown=state.lockdown)
-                            else state
+                    if (applied?.matches(store.prefs.value.effectiveApps)==false) store.log.event(VpnEvent.ScopeChange)
+                } finally {
+                    // 释放前先阻止对旧内核的操作。主动停止期间保持 Stopping，取消信号由外层继续处理。
+                    withContext(NonCancellable) {
+                        store.mutation.withLock {
+                            store.session.update { state ->
+                                if (state.phase==Phase.Running) Session(phase=Phase.Starting,alwaysOn=state.alwaysOn,lockdown=state.lockdown)
+                                else state
+                            }
+                            store.cancelAutomatic()
+                            store.live=null
                         }
                     }
-                } finally { store.cancelAutomatic(); store.live = null }
+                }
             }
         }
     }
 
     /** 基于单调时钟计算速率，网络变更时只关闭旧连接，已有虚拟网卡保持不变。 */
-    private suspend fun collectStatistics(core: Core) = coroutineScope {
+    private suspend fun collectStatistics(core: Core, health: TunnelHealth) = coroutineScope {
         var prev = SystemClock.elapsedRealtime()
         var version = networkVersion.get()
         var lastName = store.vault.value.current?.selected
@@ -139,14 +176,18 @@ class TunnelService : VpnService() {
         var wasAutomatic = false
         var lastCheck = 0L
         var probe: Job? = null
-        var errors = 0
+        var lastSample = prev
+        var statsFailed=false
         while (currentCoroutineContext().isActive) {
             delay(1000)
-            if (!core.alive()) throw InputError("内核已退出，VPN 已断开")
+            if (!core.alive()) health.confirm(VpnEvent.CoreExit,core.closeRequested)
             val networkChanged = networkVersion.get() != version
             if (networkChanged) {
                 version = networkVersion.get()
-                if (store.prefs.value.reconnect) runCatching { core.api.call("/connections","DELETE") }
+                if (store.prefs.value.reconnect) {
+                    val reset=runCatching { core.api.call("/connections","DELETE") }.isSuccess
+                    store.log.event(if (reset) VpnEvent.NetworkReset else VpnEvent.ResetFailed)
+                }
             }
             val profile = store.vault.value.current
             val revision = profile?.let { "${it.id}#${it.updated}" }.orEmpty()
@@ -166,15 +207,30 @@ class TunnelService : VpnService() {
             }
             wasAutomatic=needAuto
             if (profile != null && (lastName != profile.selected || lastProfile!=revision || lastLabel!=label)) {
+                if (lastProfile.isNotEmpty() && (lastName!=profile.selected || lastProfile!=revision)) {
+                    store.log.event(VpnEvent.RouteChange)
+                }
                 lastName = profile.selected
                 lastProfile = revision
                 lastLabel = label
             }
-            val snap = try { core.api.snapshot() } catch (_: Exception) {
-                if (++errors >= 3) throw InputError("内核没有响应，已释放 VPN")
+            val snap = try { core.api.snapshot() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (!statsFailed) store.log.event(VpnEvent.StatsFailed)
+                statsFailed=true
+                // 与统计接口独立核验，解析失败、统计响应过大或业务请求超时均不直接重启。
+                val problem=health.failure {
+                    val tun=core.api.call("/configs").optJSONObject("tun")
+                    tun?.opt("enable") as? Boolean
+                }
+                if (problem!=null) health.confirm(problem,core.closeRequested)
                 continue
             }
-            errors = 0
+            health.success()
+            if (statsFailed) store.log.event(VpnEvent.StatsBack)
+            statsFailed=false
             val now = SystemClock.elapsedRealtime()
             val elapsed = (now-prev).coerceAtLeast(1)
             val old = store.session.value
@@ -184,6 +240,10 @@ class TunnelService : VpnService() {
             store.session.compareAndSet(old,old.copy(elapsed=(now-old.start)/1000, down=snap.down, up=snap.up,
                 alwaysOn=if (pollSystem) alwaysOn() else old.alwaysOn,lockdown=if (pollSystem) lockdown() else old.lockdown,
                 samples=(old.samples + rate).takeLast(60), flows=snap.flows, counts=(old.counts + snap.flows.size).takeLast(60)))
+            if (now-lastSample>=30_000L) {
+                lastSample=now
+                if (snap.flows.isNotEmpty()) store.log.sample(store.session.value)
+            }
             prev = now
         }
     }
@@ -192,6 +252,8 @@ class TunnelService : VpnService() {
     private fun finishTunnel() {
         runCatching { connectivity.unregisterNetworkCallback(callback) }
         sessionJob = null
+        store.reconnectRequested.value=false
+        store.log.event(VpnEvent.End)
         stopForeground(STOP_FOREGROUND_REMOVE)
         (application as Zheyue).status.end()
         // 先将本次停止提交给系统，最后再向桌面和应用发布可连接状态。
@@ -208,7 +270,10 @@ class TunnelService : VpnService() {
     }
 
     /** 包括系统设置中手动撤销 VPN 的场景。 */
-    override fun onRevoke() { main.post { stopTunnel() } }
+    override fun onRevoke() {
+        store.log.event(VpnEvent.Revoked)
+        main.post { stopTunnel() }
+    }
 
     /** 服务销毁时停止统计并交由 use 块关闭所有资源。 */
     override fun onDestroy() {

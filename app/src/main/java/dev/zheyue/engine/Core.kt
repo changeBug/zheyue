@@ -81,6 +81,9 @@ fun coreConfig(profile: Profile, prefs: Prefs, withTun: Boolean): JSONObject {
 class Core(private val context: Context, private val dir: File, private val diagnostic: ((String) -> Unit)? = null) : Closeable {
     val api = Controller(File(dir,"ctl.sock"),context)
     private var pid = -1
+    // 上层主动关闭（例如切换配置回滚失败）与进程自行退出必须区分。
+    @Volatile internal var closeRequested=false
+        private set
     private val ready = AtomicBoolean()
     private val failed = AtomicBoolean()
     private var activeSettings: Prefs? = null
@@ -210,6 +213,7 @@ class Core(private val context: Context, private val dir: File, private val diag
 
     /** 先正常关闭，超时后只终止本实例尚未被回收的子进程。 */
     @Synchronized override fun close() {
+        closeRequested=true
         if (alive()) {
             runCatching { Os.kill(pid,OsConstants.SIGTERM) }
             for (i in 0..24) {

@@ -76,7 +76,8 @@ import kotlin.math.roundToInt
             }
             Sheet {
                 Row(Modifier.fillMaxWidth().heightIn(min=hero).padding(horizontal=24.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Status(session,Modifier.weight(1f))
+                    val requested by store.reconnectRequested.collectAsStateWithLifecycle()
+                    Status(session,Modifier.weight(1f),requested,store::reconnect)
                     Power(session.phase,(hero*.715f).coerceIn(96.dp,117.dp),power)
                 }
                 Line(20)
@@ -171,7 +172,7 @@ import kotlin.math.roundToInt
 }
 
 /** 连接状态采用原位交叉淡化，计时器只在真正启动成功后走动。 */
-@Composable private fun Status(session: Session, modifier: Modifier) {
+@Composable private fun Status(session: Session, modifier: Modifier, requested: Boolean, reconnect: () -> Unit) {
     val active = session.phase == Phase.Running
     val label = when (session.phase) {
         Phase.Idle -> "未连接"
@@ -198,6 +199,16 @@ import kotlin.math.roundToInt
             Phase.Stopping -> "请稍候"
         }
         Label(caption,if (active) 19 else 17,palette.muted,modifier=Modifier.padding(start=23.dp),lines=2)
+        if (active) {
+            Box(Modifier.padding(start=12.dp).heightIn(min=44.dp)
+                .tap("一键重连",enabled=!requested,action=reconnect),contentAlignment=Alignment.Center) {
+                Row(Modifier.background(palette.blue.copy(.10f),CircleShape)
+                    .padding(horizontal=11.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Glyph(Mark.Refresh,palette.blue,15)
+                    Label(if (requested) "重连中" else "一键重连",13,palette.blue,true,Modifier.padding(start=5.dp))
+                }
+            }
+        }
     }
 }
 

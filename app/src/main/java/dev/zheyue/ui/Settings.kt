@@ -96,6 +96,8 @@ import kotlinx.coroutines.*
                 Option(Mark.Power,"通知与快捷开关") { dialog="status" }
                 Line()
                 Option(Mark.Home,"添加桌面小组件") { dialog="widget" }
+                Line()
+                Option(Mark.File,"诊断日志",if (prefs.recordDiagnostics) "已开启" else "关闭") { dialog="logs" }
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -125,6 +127,7 @@ import kotlinx.coroutines.*
     }
     val context = LocalContext.current
     when (dialog) {
+        "logs" -> DiagnosticPanel(store,prefs) { dialog="" }
         "status" -> StatusSettings(store,prefs) { dialog="" }
         "privacy" -> PrivacyPanel(store,prefs) { dialog="" }
         "widget" -> Panel("桌面小组件",Mark.Home,{ dialog="" },"添加到桌面",{

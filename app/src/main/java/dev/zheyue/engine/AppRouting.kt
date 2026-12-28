@@ -9,6 +9,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** 只使用一类 Android 过滤器。仅选模式下折跃本身不在名单中，其余模式显式排除自身避免回环。 */
@@ -37,10 +39,12 @@ internal fun VpnService.Builder.applyAppRouting(routing: AppRouting, context: Co
 }
 
 /** 仅在服务持有网卡时监听已保存的范围。首个值也参与比较，覆盖建网过程中保存的变更。 */
-internal suspend fun untilAppRoutingChanges(prefs: StateFlow<Prefs>, applied: AppliedApps,
-    collect: suspend () -> Unit) = coroutineScope {
+internal suspend fun untilAppRoutingChanges(prefs: StateFlow<Prefs>, applied: AppliedApps?,
+    reconnect: StateFlow<Boolean> = MutableStateFlow(false), collect: suspend () -> Unit) = coroutineScope {
     val statistics = launch { collect() }
-    prefs.first { !applied.matches(it.effectiveApps) }
+    combine(prefs,reconnect) { current,requested ->
+        requested || applied?.matches(current.effectiveApps)==false
+    }.first { it }
     // 等待统计、节点探测等子任务退出。用户主动停止时取消信号会直接传到外层，禁止重启。
     statistics.cancelAndJoin()
 }
