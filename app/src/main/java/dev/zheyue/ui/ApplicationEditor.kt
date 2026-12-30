@@ -17,7 +17,7 @@ import dev.zheyue.data.AppGroup
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ColumnScope.ApplicationEditor(
     single: Boolean, original: AppGroup?, initial: Set<String>, apps: List<LocalApp>?, groups: List<AppGroup>,
-    back: () -> Unit, done: (String,Set<String>) -> Unit, remove: () -> Unit
+    more: Boolean, changeMore: (Boolean,Set<String>) -> Unit, back: () -> Unit, done: (String,Set<String>) -> Unit, remove: () -> Unit
 ) {
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -36,9 +36,8 @@ import dev.zheyue.data.AppGroup
         missing.map { LocalApp(it,it,false) } + available.sortedByDescending { it.pkg in initial }
     }
     val duplicates=remember(choices) { choices.groupingBy { it.title }.eachCount().filterValues { it>1 }.keys }
-    val results=remember(choices,query) {
-        val word=query.trim()
-        choices.filter { it.title.contains(word,true) || it.pkg.contains(word,true) }
+    val results=remember(choices,query,more,chosen) {
+        choices.filteredApps(query.trim(),more,chosen)
     }
     val scroll=rememberLazyListState()
     LaunchedEffect(query) { scroll.scrollToItem(0) }
@@ -55,7 +54,9 @@ import dev.zheyue.data.AppGroup
                 Label("已选 ${chosen.size} 个",15,palette.blue)
             }
             Field(query,"搜索应用",search=true) { query=it }
-            Spacer(Modifier.height(13.dp))
+            SwitchRow("显示更多应用和服务",more) { changeMore(it,chosen) }
+            if (more) Note("仅列出系统允许查看的应用。可按包名搜索，勾选前请核对服务名称。")
+            Spacer(Modifier.height(8.dp))
         }
         if (apps==null || results.isEmpty()) item("empty") {
             Note(when { apps==null -> "正在读取应用…"; query.isNotEmpty() -> "没有匹配的应用"; else -> "未找到可选应用，请检查系统应用列表权限。" })
@@ -75,7 +76,8 @@ import dev.zheyue.data.AppGroup
                     Column(Modifier.weight(1f).padding(horizontal=14.dp)) {
                         Label(app.title,16,lines=2)
                         if (!app.available) Label("当前不可用",12,dangerText())
-                        else if (app.title in duplicates) Label(app.pkg,12,palette.muted,lines=2)
+                        else if (app.device!=null) Label("${app.device.category} · ${app.pkg}",12,palette.muted,lines=2)
+                        else if (app.extra || app.title in duplicates) Label(app.pkg,12,palette.muted,lines=2)
                     }
                     AppCheck(checked)
                 }

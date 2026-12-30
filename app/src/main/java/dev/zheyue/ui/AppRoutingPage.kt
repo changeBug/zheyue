@@ -40,8 +40,13 @@ private val draftSaver=Saver<AppRouting,String>(save={ it.encode() },restore={ A
         generation++
         onPauseOrDispose { }
     }
-    val apps by produceState<List<LocalApp>?>(null,generation) {
-        value=try { launcherApps(store.app) } catch (_: SecurityException) { emptyList() }
+    // 开关只控制列表展示，不写进代理配置。已选后台包在下次进入时按包名单独读取。
+    var more by rememberSaveable { mutableStateOf(false) }
+    // 收起后仅补查当前草稿中的包，无需在每次回到前台时继续读取扩展列表。
+    var retained by rememberSaveable { mutableStateOf(emptyArray<String>()) }
+    val saved=remember(draft,retained) { draft.savedPackages()+retained }
+    val apps by produceState<List<LocalApp>?>(null,generation,more,saved) {
+        value=try { routingApps(store.app,saved,more) } catch (_: SecurityException) { emptyList() }
     }
     val installed=remember(apps) { apps.orEmpty().mapTo(hashSetOf()) { it.pkg } }
     val selected=remember(draft) { draft.selectedPackages() }
@@ -75,7 +80,10 @@ private val draftSaver=Saver<AppRouting,String>(save={ it.encode() },restore={ A
                 val original=draft.groups.find { it.id==target }
                 val single=target==SINGLE
                 val chosen=if (single) draft.selection.packages else original?.packages.orEmpty()
-                ApplicationEditor(single,original,chosen,apps,draft.groups,back,
+                ApplicationEditor(single,original,chosen,apps,draft.groups,more,{ value,current ->
+                    more=value
+                    if (!value) retained=current.toTypedArray()
+                },back,
                     done={ name,packages ->
                         draft=if (single) draft.select(draft.selection.copy(packages=packages))
                         else draft.saveGroup(AppGroup(original?.id ?: UUID.randomUUID().toString(),name,packages))
@@ -121,7 +129,9 @@ private val draftSaver=Saver<AppRouting,String>(save={ it.encode() },restore={ A
         Sheet {
             for (mode in AppMode.entries) {
                 val picked=mode==draft.mode
-                if (mode!=AppMode.All) Line(18)
+                if (mode!=AppMode.All) {
+                    Line(18)
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min=56.dp).semantics { selected=picked }
                     .tap(mode.title,role=Role.RadioButton) { change(draft.copy(mode=mode)) }
                     .padding(horizontal=18.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {

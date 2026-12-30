@@ -1,7 +1,5 @@
 package dev.zheyue.ui
 
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,23 +16,6 @@ import androidx.core.graphics.drawable.toBitmap
 import dev.zheyue.data.HomeAppScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.Collator
-
-/** 应用身份使用包名，防止显示名相同的两个应用互相覆盖。 */
-internal data class LocalApp(val pkg: String, val title: String, val available: Boolean=true)
-
-/** 只在编辑名单时枚举有桌面入口的应用。图标在滚动到可见区域时再读取。 */
-internal suspend fun launcherApps(context: Context): List<LocalApp> = withContext(Dispatchers.IO) {
-    val pm=context.packageManager
-    val query=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val collator=Collator.getInstance()
-    pm.queryIntentActivities(query,0).distinctBy { it.activityInfo.packageName }
-        .filterNot { it.activityInfo.packageName==context.packageName }
-        .map {
-            val pkg=it.activityInfo.packageName
-            LocalApp(pkg,runCatching { it.loadLabel(pm).toString() }.getOrDefault(pkg))
-        }.sortedWith(compareBy(collator) { it.title })
-}
 
 /** 只在后台解析当前尺寸所需的小图。包更新、卸载或图标不可用时保持相同占位尺寸。 */
 @Composable internal fun AppIcon(pkg: String, side: Int, describe: Boolean=true) {

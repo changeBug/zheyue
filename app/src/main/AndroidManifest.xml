@@ -8,6 +8,19 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <!-- 仅为已知的互联服务及标准打印服务补充可见性，不申请全量应用查询权限。 -->
+        <package android:name="com.miui.carlink" />
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.huawei.hicar" />
+        <package android:name="com.oplus.ocar" />
+        <package android:name="com.vivo.car.networking" />
+        <package android:name="com.baidu.carlife" />
+        <package android:name="com.milink.service" />
+        <package android:name="com.xiaomi.mirror" />
+        <package android:name="com.xiaomi.mi_connect_service" />
+        <package android:name="com.miui.mishare.connectivity" />
+        <package android:name="com.samsung.android.smartmirroring" />
+        <intent><action android:name="android.printservice.PrintService" /></intent>
     </queries>
     <application android:name=".Zheyue" android:label="折跃" android:icon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
