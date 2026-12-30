@@ -149,6 +149,9 @@ class TunnelService : VpnService() {
     private fun builder(plan: TunnelPlan): Builder {
         val b = Builder().setSession("折跃").setMtu(plan.mtu).setBlocking(true)
             .addAddress("198.18.0.1",30).addDnsServer("198.18.0.2").addRoute("0.0.0.0",0)
+        // Android 10 起，目标 API 29 以上应用建立的 VPN 默认按流量计费。
+        // false 让系统动态继承底层网络的计费属性，切到蜂窝或计费热点时仍受流量限制。
+        if (Build.VERSION.SDK_INT>=29) b.setMetered(false)
         if (!plan.compatibility) b.addAddress("fdfe:dcba:9876::1",126).addRoute("::",0)
         return b
     }
