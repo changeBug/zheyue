@@ -156,8 +156,8 @@ import kotlinx.coroutines.*
                     }) { Label("查看应用信息",14,palette.blue) }
                 }
         }
-        "dns" -> DnsDialog(prefs,{ dialog="" }) { server,fake ->
-            store.preference { it.copy(dns=server,fakeIp=fake) }
+        "dns" -> DnsDialog(prefs,{ dialog="" }) { server,fake,compatibility ->
+            store.preference { it.copy(dns=server,fakeIp=fake,ipv4Compatibility=compatibility) }
             store.message("DNS 设置将在下次连接时生效")
             dialog=""
         }
@@ -244,11 +244,12 @@ import kotlinx.coroutines.*
 }
 
 /** 自定义输入支持多个地址，证书检查与内核上游的协议保持一致。 */
-@Composable private fun DnsDialog(prefs: Prefs, dismiss: () -> Unit, save: (String,Boolean) -> Unit) {
+@Composable private fun DnsDialog(prefs: Prefs, dismiss: () -> Unit, save: (String,Boolean,Boolean) -> Unit) {
     var input by remember { mutableStateOf(prefs.dns) }
+    var compatibility by remember { mutableStateOf(prefs.ipv4Compatibility) }
     var fake by remember { mutableStateOf(prefs.fakeIp) }
     val valid = remember(input) { validDns(input) }
-    Panel("DNS 设置",Mark.Globe,dismiss,"保存",{ save(input,fake) },enabled=valid) {
+    Panel("DNS 设置",Mark.Globe,dismiss,"保存",{ save(input,fake,compatibility) },enabled=valid) {
         Label("自定义上游",16,bold=true)
         Spacer(Modifier.height(9.dp))
         Field(input,"留空使用默认 DNS",url=true) { input=it.trimStart().take(2048) }
@@ -261,5 +262,7 @@ import kotlinx.coroutines.*
         if (prefs.protectIp) Note("IP 防泄漏开启期间使用 Fake-IP。")
         else SwitchRow("Fake-IP",fake) { fake=it }
         Note("Fake-IP 用于域名分流，无法单独隐藏公网 IP。")
+        SwitchRow("IPv4 兼容模式",compatibility) { compatibility=it }
+        Note("默认开启。仅在纯 IPv4 网络下让应用使用 IPv4，减少图片加载失败。如需通过代理访问纯 IPv6 地址，可关闭后重连。")
     }
 }

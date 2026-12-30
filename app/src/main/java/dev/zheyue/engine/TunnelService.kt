@@ -11,7 +11,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.update
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
+import java.net.Inet4Address
+import java.net.Inet6Address
 
 /** 仅在 Android 返回系统 VPN 授权后启动。所有生命周期事件在服务作用域内串行处理。 */
 class TunnelService : VpnService() {
@@ -20,17 +21,58 @@ class TunnelService : VpnService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var sessionJob: Job? = null
     private var lastCommand = 0
-    private val networkVersion = AtomicInteger()
+    private val networks=NetworkTracker()
+    private var nextRebuildAt=0L
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        /** 默认网络切换时保留原网卡，后续新建连接由系统选路。 */
+        /** 应用自身在 VPN 之外，只监听此进程的默认网络，不能混用备用蜂窝链路。 */
         override fun onAvailable(network: Network) {
-            networkVersion.incrementAndGet()
+            networks.available(network.networkHandle)
             store.log.event(VpnEvent.Available)
         }
 
-        /** 失去默认网络只记事件，不能据此断定本机内核失效。 */
-        override fun onLost(network: Network) { store.log.event(VpnEvent.Lost) }
+        /** 不在回调里同步查询系统。门户认证和系统验证状态不代表地址族可达性。 */
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val physical=caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            networks.capability(network.networkHandle,physical,SystemClock.elapsedRealtime())
+        }
+
+        /** 排除链路本地地址和不可达路由。保留特定前缀、内网 IPv6 及 NAT64。 */
+        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+            val routes=link.routes.filter { Build.VERSION.SDK_INT<33 || it.type==RouteInfo.RTN_UNICAST }
+            val addresses=link.linkAddresses.map { it.address }.filterNot {
+                it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isMulticastAddress
+            }
+            val has6=addresses.any { it is Inet6Address }
+            val route6=routes.any { it.isDefaultRoute && it.destination.address is Inet6Address }
+            val v4=addresses.any { it is Inet4Address } &&
+                routes.any { it.isDefaultRoute && it.destination.address is Inet4Address }
+            val partial=has6 || route6 || routes.any {
+                val address=it.destination.address
+                address is Inet6Address && !address.isLinkLocalAddress && !address.isMulticastAddress && !address.isLoopbackAddress
+            }
+            val path=NetworkPath(network.networkHandle,v4,has6 && route6,partial,
+                Build.VERSION.SDK_INT>=30 && link.nat64Prefix!=null,
+                link.dnsServers.mapNotNull { it.hostAddress }.toSet(),if (Build.VERSION.SDK_INT>=29) link.mtu else 0)
+            networks.changed(path,SystemClock.elapsedRealtime())
+        }
+
+        /** 断网保留当前隧道，不能据此判定内核异常。 */
+        override fun onLost(network: Network) {
+            networks.lost(network.networkHandle)
+            store.log.event(VpnEvent.Lost)
+        }
+    }
+
+    /** 首次启动短暂等待链路回调。离线或系统未回报则保持原双栈配置。 */
+    private suspend fun initialPath(): NetworkPath? = withTimeoutOrNull(1200) {
+        var path=networks.stable(SystemClock.elapsedRealtime(),350)
+        while (path==null) {
+            delay(50)
+            path=networks.stable(SystemClock.elapsedRealtime(),350)
+        }
+        path
     }
 
     /** 系统管理的 VPN 需要从系统设置关闭。旧系统不推测常开状态。 */
@@ -103,24 +145,26 @@ class TunnelService : VpnService() {
         return START_NOT_STICKY
     }
 
-    /** 先配置双栈虚拟网卡，再按构建版本添加应用范围。 */
-    private fun builder(): Builder {
-        val b = Builder().setSession("折跃").setMtu(1500).setBlocking(true)
+    /** 不调用 allowFamily，兼容模式中未配置的 IPv6 由 Android 阻止，避免绕过 VPN。 */
+    private fun builder(plan: TunnelPlan): Builder {
+        val b = Builder().setSession("折跃").setMtu(plan.mtu).setBlocking(true)
             .addAddress("198.18.0.1",30).addDnsServer("198.18.0.2").addRoute("0.0.0.0",0)
-            // 同一个虚拟 DNS 已能回答 A 与 AAAA，不额外公布没有监听 DoT 的 IPv6 虚拟地址。
-            .addAddress("fdfe:dcba:9876::1",126).addRoute("::",0)
-        // 两种地址族都由网卡接管，代理服务器仍可按订阅的 ip-version 选择出站网络。
+        if (!plan.compatibility) b.addAddress("fdfe:dcba:9876::1",126).addRoute("::",0)
         return b
     }
 
     /** 网卡句柄始终由服务和内核共同持有，取消、异常、正常结束走同一释放路径。 */
     private suspend fun runTunnel(health: TunnelHealth, reconnecting: Boolean) {
+        val path=initialPath()
         val (profile,prefs) = store.mutation.withLock {
             val p = store.vault.value.current ?: throw InputError("请先添加订阅")
             p to store.prefs.value
         }
         currentCoroutineContext().ensureActive()
-        val builder=builder()
+        val plan=path?.plan(prefs.ipv4Compatibility) ?: TunnelPlan()
+        val monitor=PathMonitor(path,plan,prefs.ipv4Compatibility)
+        store.log.network(path?.family ?: NetworkFamily.Unknown,plan)
+        val builder=builder(plan)
         // 实验版只允许测试进程，正式版使用最新保存的应用范围。两种名单不能混用。
         val applied=if (BuildConfig.DEBUG) {
             builder.addAllowedApplication("dev.zheyue.lab.test")
@@ -136,7 +180,7 @@ class TunnelService : VpnService() {
             }
             Core(this,File(filesDir,"tunnel"),observe).use { core ->
                 store.log.event(VpnEvent.StartCore)
-                core.start(profile,prefs,fd.fd)
+                core.start(profile,prefs,fd.fd,plan)
                 currentCoroutineContext().ensureActive()
                 store.mutation.withLock {
                     currentCoroutineContext().ensureActive()
@@ -146,7 +190,7 @@ class TunnelService : VpnService() {
                 health.success()
                 store.log.event(if (reconnecting) VpnEvent.Reconnected else VpnEvent.Running)
                 try {
-                    untilAppRoutingChanges(store.prefs,applied,store.reconnectRequested) { collectStatistics(core,health) }
+                    untilAppRoutingChanges(store.prefs,applied,store.reconnectRequested) { collectStatistics(core,health,monitor) }
                     currentCoroutineContext().ensureActive()
                     if (applied?.matches(store.prefs.value.effectiveApps)==false) store.log.event(VpnEvent.ScopeChange)
                 } finally {
@@ -166,10 +210,33 @@ class TunnelService : VpnService() {
         }
     }
 
-    /** 基于单调时钟计算速率，网络变更时只关闭旧连接，已有虚拟网卡保持不变。 */
-    private suspend fun collectStatistics(core: Core, health: TunnelHealth) = coroutineScope {
+    /** 分开处理 DNS、会话和网卡。切网不计入内核故障恢复次数。 */
+    private fun handleNetwork(core: Core, monitor: PathMonitor): Boolean {
+        val now=SystemClock.elapsedRealtime()
+        val path=networks.stable(now) ?: return false
+        val reconnect=store.prefs.value.reconnect
+        val action=monitor.accept(path,reconnect)
+        if (action==PathAction.None) return false
+        if (action==PathAction.Rebuild) {
+            // 反复交接时只对冷却结束后的稳定出口重新建网，不向外层排队多个启动请求。
+            if (now>=nextRebuildAt && store.session.value.phase==Phase.Running) {
+                nextRebuildAt=now+15_000L
+                store.log.event(VpnEvent.Reconfigure)
+                store.reconnectRequested.value=true
+            }
+            return false
+        }
+        val flushed=runCatching { core.api.call("/cache/dns/flush","POST") }.isSuccess
+        store.log.event(if (flushed) VpnEvent.DnsFlush else VpnEvent.FlushFailed)
+        if (action!=PathAction.Reset) return false
+        val reset=runCatching { core.api.call("/connections","DELETE") }.isSuccess
+        store.log.event(if (reset) VpnEvent.NetworkReset else VpnEvent.ResetFailed)
+        return true
+    }
+
+    /** 基于单调时钟计算速率，网络回调只提交快照，由同一个协程消费。 */
+    private suspend fun collectStatistics(core: Core, health: TunnelHealth, monitor: PathMonitor) = coroutineScope {
         var prev = SystemClock.elapsedRealtime()
-        var version = networkVersion.get()
         var lastName = store.vault.value.current?.selected
         var lastProfile = ""
         var lastLabel = ""
@@ -181,14 +248,9 @@ class TunnelService : VpnService() {
         while (currentCoroutineContext().isActive) {
             delay(1000)
             if (!core.alive()) health.confirm(VpnEvent.CoreExit,core.closeRequested)
-            val networkChanged = networkVersion.get() != version
-            if (networkChanged) {
-                version = networkVersion.get()
-                if (store.prefs.value.reconnect) {
-                    val reset=runCatching { core.api.call("/connections","DELETE") }.isSuccess
-                    store.log.event(if (reset) VpnEvent.NetworkReset else VpnEvent.ResetFailed)
-                }
-            }
+            val networkChanged=handleNetwork(core,monitor)
+            currentCoroutineContext().ensureActive()
+            if (store.reconnectRequested.value) break
             val profile = store.vault.value.current
             val revision = profile?.let { "${it.id}#${it.updated}" }.orEmpty()
             val nowTick = SystemClock.elapsedRealtime()

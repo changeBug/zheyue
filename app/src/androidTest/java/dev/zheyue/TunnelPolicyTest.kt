@@ -104,7 +104,8 @@ class TunnelPolicyTest {
         val bad=Fixture.profile().copy(title="损坏的测试配置",rules=listOf("NOT-A-VALID-RULE"))
         try {
             store.vault.value=Vault(listOf(a,b,bad),a.id)
-            store.prefs.value=Prefs(mode=Mode.Rule,protectIp=true,appRouting=AppRouting.legacy(setOf("dev.zheyue.lab.test")))
+            // 此用例专门验证在物理 IPv4 下经代理发送 IPv6 字面地址，显式退出兼容模式。
+            store.prefs.value=Prefs(mode=Mode.Rule,protectIp=true,ipv4Compatibility=false,appRouting=AppRouting.legacy(setOf("dev.zheyue.lab.test")))
             store.allowWidgetProbes=false
             foreground()
             TunnelService.request(app,true)

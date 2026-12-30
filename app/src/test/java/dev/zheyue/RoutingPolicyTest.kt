@@ -166,7 +166,7 @@ class RoutingPolicyTest {
             val rules=c.getJSONArray("rules").strings()
             assertFalse(rules.any { ",DIRECT" in it })
             assertTrue(rules.any { ",REJECT" in it })
-            assertEquals("MATCH,GLOBAL",rules.last())
+            assertEquals(listOf("MATCH,GLOBAL","MATCH,REJECT"),rules.takeLast(2))
             assertEquals(1,c.getJSONArray("proxy-groups").length())
             assertEquals("fake-ip",c.getJSONObject("dns").getString("enhanced-mode"))
             assertFalse(c.getJSONObject("dns").has("fake-ip-filter"))

@@ -16,6 +16,8 @@ internal enum class VpnEvent(val label: String) {
     Establish("建立虚拟网卡"), StartCore("启动内核"), ScopeChange("应用范围改变，重建连接"),
     Manual("用户点击一键重连"), Reconnected("已重新连接"), RouteChange("切换线路或订阅"),
     Available("默认网络可用或发生切换"), Lost("默认网络断开"),
+    Reconfigure("出口能力变化，重新适配隧道"), DnsFlush("已请求刷新 DNS 缓存"), FlushFailed("刷新 DNS 缓存失败"),
+    FakeMissing("虚拟地址映射缺失"),
     NetworkReset("网络变动，已清理旧连接"), ResetFailed("网络变动，清理旧连接失败"),
     StatsFailed("读取连接统计失败"), StatsBack("连接统计已恢复"), CoreExit("内核进程退出"),
     CoreUnavailable("内核控制接口持续无响应"), TunLost("内核报告虚拟网卡未启用"),
@@ -81,7 +83,12 @@ internal class DiagnosticLog(scope: CoroutineScope, dir: File, enabled: Boolean,
         append("分流=${prefs.effectiveMode.label} 范围=$mode 已登记=$registered/$requested 策略组=$policy DNS=$dns")
     }
 
-    /** 定期记录汇总量，连接标识、应用名、目标和实际出口不进入文件。 */
+    /** 仅记录物理网络的类别与实际采用的网卡设置，不写网络标识、地址和 DNS。 */
+    fun network(family: NetworkFamily, plan: TunnelPlan) {
+        append("默认网络=$family 网卡双栈=${!plan.compatibility} 直连IPv4策略=${plan.directV4} MTU=${plan.mtu}")
+    }
+
+    /** 汇总可见的字面地址，不从域名推断地址族，零回包不能单独作为失败依据。 */
     fun sample(session: Session, mark: Boolean=false) {
         if (!recording) return
         val flows=session.flows
@@ -89,14 +96,19 @@ internal class DiagnosticLog(scope: CoroutineScope, dir: File, enabled: Boolean,
         val upOnly=flows.count { it.up>0 && it.down==0L }
         val tcp=flows.count { it.network=="TCP" }
         val udp=flows.count { it.network=="UDP" }
+        val direct6=flows.filter { it.node=="DIRECT" && ':' in it.host }
+        val udp6=direct6.count { it.network=="UDP" }
+        val noReply=direct6.count { it.down==0L }
         val prefix=if (mark) VpnEvent.Mark.label else "连接采样"
-        append("$prefix 状态=${session.phase} 时长=${session.elapsed}s 活跃=${flows.size} TCP=$tcp UDP=$udp 直连=$direct 仅上传=$upOnly")
+        append("$prefix 状态=${session.phase} 时长=${session.elapsed}s 活跃=${flows.size} TCP=$tcp UDP=$udp 直连=$direct 仅上传=$upOnly" +
+            " IPv6地址直连=${direct6.size} 其中UDP=$udp6 未见下载=$noReply")
     }
 
     /** 只在内存中识别错误类别。相同错误每 15 秒最多一条，原始行不进队列。 */
     fun observe(line: String) {
         if (!recording || !("level=warning" in line || "level=error" in line)) return
         val category=when {
+            "fake DNS record" in line || "fake-ip" in line && "not found" in line -> VpnEvent.FakeMissing
             "dns resolve failed" in line || "no such host" in line || "lookup " in line -> VpnEvent.Dns
             "tls:" in line || "TLS handshake" in line -> VpnEvent.Tls
             "timeout" in line || "deadline exceeded" in line -> VpnEvent.Timeout
@@ -110,7 +122,12 @@ internal class DiagnosticLog(scope: CoroutineScope, dir: File, enabled: Boolean,
             val last=lastWarning[category]
             if (last==null || now-last>=15_000_000_000L) {
                 lastWarning[category]=now
-                event(category)
+                val protocol=when {
+                    "[TCP]" in line -> "TCP"
+                    "[UDP]" in line -> "UDP"
+                    else -> "未知"
+                }
+                append("${category.label} 协议=$protocol")
             }
         }
     }

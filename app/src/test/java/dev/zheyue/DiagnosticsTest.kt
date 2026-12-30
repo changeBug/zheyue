@@ -14,6 +14,20 @@ import java.io.IOException
 class DiagnosticsTest {
     @get:Rule val files=TemporaryFolder()
 
+    /** 地址族和异常类别可用于排查，地址、网络标识和内核原文不会写入文件。 */
+    @Test fun networkCategories() = withLog { log ->
+        val target="2001:db8::1234"
+        log.network(NetworkFamily.IPv4,TunnelPlan(directV4=true))
+        val flow=FlowInfo("id",target,"name","UDP","DIRECT",0,0,0,"MATCH")
+        log.sample(Session(flows=listOf(flow,flow.copy(node="other"))),true)
+        log.observe("level=warning [UDP] $target network is unreachable")
+        log.observe("level=warning fake DNS record 198.18.0.10 missing")
+        val text=log.snapshot()
+        assertTrue("默认网络=IPv4" in text && "IPv6地址直连=1 其中UDP=1 未见下载=1" in text)
+        assertTrue("网络不可达 协议=UDP" in text && "虚拟地址映射缺失" in text)
+        assertFalse(target in text || "198.18" in text || "other" in text)
+    }
+
     /** 统一结束写入队列，测试不遗留后台任务。 */
     private fun withLog(limit: Int=128*1024, test: suspend (DiagnosticLog) -> Unit) = runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)

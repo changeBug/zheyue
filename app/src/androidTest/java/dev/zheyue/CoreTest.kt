@@ -18,6 +18,42 @@ object Fixture {
 }
 
 class CoreTest {
+    /** 在独立偏好文件中模拟新装、老版升级和手动关闭，绝不改动真机原有偏好。 */
+    @Test fun compatibilityDefaults() {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="test-v4-preferences"
+        val context=object: android.content.ContextWrapper(app) {
+            /** 隔离测试用的偏好文件。 */
+            override fun getSharedPreferences(key: String, mode: Int)=app.getSharedPreferences(name,mode)
+        }
+        try {
+            val storage=Storage(context)
+            assertTrue(storage.settings().ipv4Compatibility)
+            app.getSharedPreferences(name,0).edit().putBoolean("fakeIp",false).apply()
+            assertTrue(storage.settings().ipv4Compatibility)
+            storage.save(storage.settings().copy(ipv4Compatibility=false))
+            assertFalse(Storage(context).settings().ipv4Compatibility)
+            assertFalse(Storage(context).settings().fakeIp)
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
+
+    /** 真实内核解析双 MATCH 并接受缓存刷新。只创建回环 HTTP 节点，无外部访问。 */
+    @Test fun protectedUdpFallback() = runBlocking(Dispatchers.IO) {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val profile=Fixture.profile().copy(rules=listOf("MATCH,DIRECT"))
+        Core(app,app.filesDir.resolve("check-udp")).use { core ->
+            core.start(profile,Prefs(protectIp=true))
+            val rules=core.api.call("/rules").getJSONArray("rules")
+            assertEquals(listOf("GLOBAL","REJECT"),(0 until rules.length()).map { rules.getJSONObject(it).getString("proxy") })
+            assertFalse(core.api.call("/proxies/GLOBAL").getBoolean("udp"))
+            assertTrue(core.api.call("/proxies/REJECT").getBoolean("udp"))
+            core.api.call("/cache/dns/flush","POST")
+            assertTrue(core.alive())
+        }
+    }
+
     /** 验证实际二进制及其控制接口；不创建 VPN，也不发往外部网络。 */
     @Test fun controlPlane() = runBlocking(Dispatchers.IO) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext

@@ -64,7 +64,7 @@ class Storage(context: Context) {
             getBoolean("protectIp",false),getBoolean("showIdle",true),getBoolean("plainNotification",false),
             getBoolean("showControls",true),getBoolean("appReminder",true),
             getBoolean("autoProbe",true),getBoolean("probeOnReturn",false),
-            getBoolean("recordDiagnostics",true))
+            getBoolean("recordDiagnostics",true),getBoolean("ipv4Compatibility",Prefs().ipv4Compatibility))
     }
 
     /** 偏好写入批量提交，旋转屏幕时读取内存值。 */
@@ -78,6 +78,7 @@ class Storage(context: Context) {
             putBoolean("reconnect",p.reconnect)
             putString("dns",p.dns)
             putBoolean("fakeIp",p.fakeIp)
+            putBoolean("ipv4Compatibility",p.ipv4Compatibility)
             putString("appRouting.v1",p.appRouting.encode())
             remove("excluded")
             putBoolean("protectIp",p.protectIp)

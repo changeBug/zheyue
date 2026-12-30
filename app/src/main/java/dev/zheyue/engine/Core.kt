@@ -32,21 +32,30 @@ internal fun protectedRules(source: List<String>): List<String> {
         if (fields.getOrNull(index)=="DIRECT") fields[index] = "GLOBAL"
         fields.joinToString(",")
     }
-    return if (rules.lastOrNull()?.startsWith("MATCH,")==true) rules else rules + "MATCH,GLOBAL"
+    // Mihomo 会跳过不支持 UDP 的策略组。不能让跳过 MATCH 后的隐式 DIRECT 接管。
+    val complete=if (rules.lastOrNull()?.startsWith("MATCH,")==true) rules else rules + "MATCH,GLOBAL"
+    return if (complete.last() in setOf("MATCH,REJECT","MATCH,REJECT-DROP")) complete else complete+"MATCH,REJECT"
 }
 
 /** 用固定模板隔离订阅文件的其他顶层字段。只在建立 VPN 后传入 fd 3。 */
-fun coreConfig(profile: Profile, prefs: Prefs, withTun: Boolean): JSONObject {
+fun coreConfig(profile: Profile, prefs: Prefs, withTun: Boolean, plan: TunnelPlan=TunnelPlan()): JSONObject {
     val nodes = listOf(profile.current) + profile.nodes.filterNot { it.name == profile.current.name }
     val servers = DnsEndpoint.custom(prefs.dns).orEmpty().ifEmpty {
         listOf("https://dns.alidns.com/dns-query","https://doh.pub/dns-query")
     }
-    val dns = JSONObject().put("enable",true).put("ipv6",true)
+    val dual=!withTun || !plan.compatibility
+    val dns = JSONObject().put("enable",true).put("ipv6",dual)
         .put("enhanced-mode", if (prefs.fakeIp || prefs.protectIp) "fake-ip" else "redir-host")
-        .put("fake-ip-range6","fc00:19:80::1/64")
+        .put("fake-ip-range6",if (dual) "fc00:19:80::1/64" else "")
         .put("fake-ip-range","198.18.0.1/16").put("nameserver",JSONArray(servers))
         .put("default-nameserver",JSONArray(DnsEndpoint.bootstrap(servers)))
         .put("proxy-server-nameserver",JSONArray(profile.nodeServers.ifEmpty { servers }))
+    if (withTun && plan.directV4 && !prefs.protectIp) {
+        // 只限制 DIRECT 在拿到域名后的二次解析。保留上游已有的 h3 参数与代理端 AAAA。
+        dns.put("direct-nameserver",JSONArray(servers.map { server ->
+            server + (if ('#' in server) "&" else "#") + "disable-ipv6=true"
+        }))
+    }
     // 独立的节点解析器只负责代理服务器本身，不改变普通网站、系统或其他订阅的 DNS。
     if (profile.nodeDns.isNotEmpty()) dns.put("proxy-server-nameserver-policy",NodeDns.encode(profile.nodeDns))
     val group = JSONObject().put("name","GLOBAL").put("type","select").put("proxies",JSONArray(nodes.map { it.name }))
@@ -70,9 +79,9 @@ fun coreConfig(profile: Profile, prefs: Prefs, withTun: Boolean): JSONObject {
         .put("profile",JSONObject().put("store-selected",false).put("store-fake-ip",false))
         .put("dns",dns).put("proxies",JSONArray(nodes.map { JSONObject(it.config) }))
         .put("proxy-groups",groups).put("rules",JSONArray(rules))
-    if (withTun) root.put("tun",JSONObject().put("enable",true).put("stack","gvisor").put("mtu",1500)
+    if (withTun) root.put("tun",JSONObject().put("enable",true).put("stack","gvisor").put("mtu",plan.mtu)
         .put("file-descriptor",3).put("auto-route",false).put("auto-detect-interface",false)
-        .put("inet6-address",JSONArray(listOf("fdfe:dcba:9876::1/126")))
+        .put("inet6-address",if (dual) JSONArray(listOf("fdfe:dcba:9876::1/126")) else JSONArray())
         .put("dns-hijack",JSONArray(listOf("any:53","tcp://any:53"))))
     return root
 }
@@ -88,12 +97,14 @@ class Core(private val context: Context, private val dir: File, private val diag
     private val failed = AtomicBoolean()
     private var activeSettings: Prefs? = null
     private var hasTunnel = false
+    // 切换订阅和回滚复用同一个 fd，不能重新猜测地址族或 MTU。
+    private var tunnelPlan=TunnelPlan()
     private val updateRoute=UpdateRoute()
     internal val updateClient get()=updateRoute.client
 
     /** 只给持续运行的 VPN 实例附加更新入口，订阅验证和测速实例不监听端口。 */
     private fun runtimeConfig(profile:Profile,prefs:Prefs,tun:Boolean):JSONObject {
-        val config=coreConfig(profile,prefs,tun)
+        val config=coreConfig(profile,prefs,tun,tunnelPlan)
         return if (tun) updateRoute.configure(config) else config
     }
     @Volatile private var configError: String? = null
@@ -143,7 +154,8 @@ class Core(private val context: Context, private val dir: File, private val diag
     }
 
     /** 启动后同时验证 API 与 TUN，避免把仅有 VPN 图标误报为成功。 */
-    suspend fun start(p: Profile, settings: Prefs, fd: Int = -1) {
+    suspend fun start(p: Profile, settings: Prefs, fd: Int = -1, plan: TunnelPlan=TunnelPlan()) {
+        tunnelPlan=plan
         // Android JSONObject 将 / 写为 \/。内核使用 YAML 解析器，不接受该可选 JSON 转义。
         val input = runtimeConfig(p,settings,fd >= 0).toString().replace("\\/","/").toByteArray()
         val bin = context.applicationInfo.nativeLibraryDir + "/libmihomo.so"
